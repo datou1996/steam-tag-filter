@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.8
+// @version      1.3.0-beta.9
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -1252,8 +1252,9 @@
         }
       }
       if (best) return best;
+      return null;
     }
-    return candidates.find((query) => query.observers && query.observers.length > 0) || candidates[0];
+    return candidates.length === 1 ? candidates[0] : null;
   }
 
   async function waitForWishlistQuery(timeoutMs = 30000) {
@@ -1334,7 +1335,7 @@
       return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
     };
     window[key] = {
-      version: 8,
+      version: 9,
       write(json, preferredHash) {
         try {
           const client = findClient();
@@ -1955,6 +1956,8 @@
   }
 
   async function startWishlist() {
+    // 等 React 完成愿望单水合与原生筛选视图挂载，再按实际渲染的卡片识别活跃缓存。
+    await new Promise((resolve) => setTimeout(resolve, 500));
     const found = await waitForWishlistQuery();
     if (destroyed) return;
     if (!found) {
