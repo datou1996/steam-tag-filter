@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="68" viewBox="0 0 420 68" role="img" aria-labelledby="install-beta-title install-beta-desc">
+  <title id="install-beta-title">一键安装 Steam 游戏库标签筛选 Beta 版</title>
+  <desc id="install-beta-desc">打开 Tampermonkey 安装页面，安装包含愿望单筛选功能的 Beta 版用户脚本</desc>
+  <defs>
+    <linearGradient id="install-beta-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbbf24"/>
+      <stop offset="0.52" stop-color="#f59e0b"/>
+      <stop offset="1" stop-color="#c2410c"/>
+    </linearGradient>
+    <linearGradient id="install-beta-shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="416" height="64" rx="14" fill="url(#install-beta-bg)"/>
+  <rect x="2.5" y="2.5" width="415" height="63" rx="13.5" fill="none" stroke="#fde68a" stroke-opacity="0.9" stroke-width="1.2"/>
+  <path d="M16 3h388a13 13 0 0 1 13 13v8c-66 10-184 14-300 10C84 32 40 28 3 24v-8A13 13 0 0 1 16 3z" fill="url(#install-beta-shine)"/>
+  <circle cx="39" cy="34" r="21" fill="#431407" fill-opacity="0.28"/>
+  <circle cx="39" cy="34" r="20" fill="none" stroke="#fff7ed" stroke-opacity="0.8" stroke-width="1.2"/>
+  <path d="M39 20v20m0 0-8-8m8 8 8-8" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M26 43v3.2c0 1 .8 1.8 1.8 1.8h22.4c1 0 1.8-.8 1.8-1.8V43" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+  <text x="73" y="34" fill="#ffffff" font-family="'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', Arial, sans-serif" font-size="21" font-weight="700" letter-spacing="0.3">一键安装 Beta 版</text>
+  <text x="74" y="51" fill="#fff7ed" font-family="'Segoe UI', Arial, sans-serif" font-size="10.5" font-weight="600" letter-spacing="1.05">STEAM TAG FILTER · WISHLIST BETA</text>
+  <path d="m382 27 8 7-8 7" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
