@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.2
+// @version      1.3.0-beta.5
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -1291,7 +1291,7 @@
       }
       return null;
     };
-    const findQuery = (client) => {
+    const findQuery = (client, preferredHash) => {
       const matches = client
         .getQueryCache()
         .getAll()
@@ -1303,13 +1303,17 @@
             query.state.data &&
             Array.isArray(query.state.data.items)
         );
+      if (preferredHash) {
+        const exact = matches.find((query) => query.queryHash === preferredHash);
+        if (exact) return exact;
+      }
       return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
     };
     window[key] = {
-      write(json) {
+      write(json, preferredHash) {
         try {
           const client = findClient();
-          const query = client && findQuery(client);
+          const query = client && findQuery(client, preferredHash);
           if (!client || !query) return JSON.stringify({ ok: false, error: '未找到活跃的愿望单查询' });
           const data = JSON.parse(json);
           if (!data || !Array.isArray(data.items)) return JSON.stringify({ ok: false, error: '筛选数据格式无效' });
@@ -1343,7 +1347,8 @@
   function writeWishlistView(data) {
     const bridge = pageWindow[WISHLIST_BRIDGE_KEY];
     if (!bridge || typeof bridge.write !== 'function') return false;
-    const result = JSON.parse(bridge.write(JSON.stringify(data)));
+    const preferredHash = wishlistQueryRef && wishlistQueryRef.queryHash;
+    const result = JSON.parse(bridge.write(JSON.stringify(data), preferredHash || ''));
     if (!result.ok) throw new Error(result.error || '愿望单页面写入失败');
     return true;
   }
@@ -1361,9 +1366,7 @@
         const selectedIds = Array.from(selected);
         items = wishlistOriginalItems.filter((item) => matchesSelected(item, selectedIds));
       }
-      const nextData = active
-        ? { ...wishlistOriginalData, items, __steamTagFilterWishlistView: true }
-        : wishlistOriginalData;
+      const nextData = active ? { ...wishlistOriginalData, items } : wishlistOriginalData;
       const liveQuery = wishlistQueryRef;
       if (active) {
         if (typeof liveQuery.setOptions === 'function') {
@@ -1409,8 +1412,14 @@
       if (!Array.isArray(key) || key[0] !== 'WishlistSortedFiltered') return;
       const incoming = query.state && query.state.data;
       if (!incoming || !Array.isArray(incoming.items)) return;
+      // 原生排序/搜索是在当前可见结果上重新排列；返回的长度仍等于筛选命中数，不能把它当成全量新基准。
+      if (filterApplied && selected.size > 0 && incoming.items.length === lastMatched) {
+        // Steam 排序会切换到新的 Query 实例；记住它，后续改选或清空必须写入这个活跃实例。
+        wishlistQueryRef = query;
+        return;
+      }
       // 忽略本脚本写入的数据；只接收 Steam 自己重新获取的完整或原生筛选后的列表。
-      if (incoming.__steamTagFilterWishlistView === true || wishlistSelfApplied.has(incoming)) return;
+      if (wishlistSelfApplied.has(incoming)) return;
       if (query === wishlistQueryRef && incoming === wishlistOriginalData) return;
       wishlistQueryRef = query;
       wishlistOriginalData = incoming;
