@@ -17,13 +17,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/datou1996/steam-tag-filter"><img src="https://img.shields.io/github/stars/datou1996/steam-tag-filter?style=flat-square&amp;logo=github&amp;label=stars" alt="GitHub stars"></a>
-  <a href="https://github.com/datou1996/steam-tag-filter/forks"><img src="https://img.shields.io/github/forks/datou1996/steam-tag-filter?style=flat-square&amp;logo=github&amp;label=forks" alt="GitHub forks"></a>
-  <a href="https://github.com/datou1996/steam-tag-filter/issues"><img src="https://img.shields.io/github/issues/datou1996/steam-tag-filter?style=flat-square&amp;logo=github&amp;label=issues" alt="Open issues"></a>
-  <a href="https://github.com/datou1996/steam-tag-filter/commits/main"><img src="https://img.shields.io/github/last-commit/datou1996/steam-tag-filter/main?style=flat-square&amp;logo=git&amp;logoColor=white&amp;label=last%20commit" alt="Last commit"></a>
-</p>
-
-<p align="center">
   <a href="https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js"><img src="https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/install-button.svg" alt="一键安装 Steam 游戏库与愿望单标签筛选" width="420"></a>
 </p>
 
