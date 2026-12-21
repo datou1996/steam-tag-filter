@@ -1,27 +1,39 @@
-# Steam 游戏库与愿望单标签筛选
+<h1 align="center">Steam 游戏库与愿望单标签筛选</h1>
 
-[![Version 1.3.0](https://img.shields.io/badge/version-1.3.0-blue?style=flat-square)](#安装与更新)
-[![MIT License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
-[![Stable](https://img.shields.io/badge/status-stable-brightgreen?style=flat-square)](#兼容性验证范围与限制)
-[![JavaScript](https://img.shields.io/badge/language-JavaScript-yellow?style=flat-square&logo=javascript&logoColor=black)](#仓库文件)
+<p align="center">用社区标签，直接筛选 Steam 原生游戏库与愿望单。</p>
 
-[![Userscript](https://img.shields.io/badge/userscript-Tampermonkey%20%7C%20Violentmonkey-orange?style=flat-square)](#安装与更新)
-[![Tested with Chrome and Tampermonkey](https://img.shields.io/badge/tested-Chrome%20%2B%20Tampermonkey-brightgreen?style=flat-square&logo=googlechrome&logoColor=white)](#兼容性验证范围与限制)
-[![Steam games and wishlist](https://img.shields.io/badge/Steam-games%20%7C%20wishlist-1b2838?style=flat-square&logo=steam&logoColor=white)](#支持的页面与地址)
-[![Steam native filters compatible](https://img.shields.io/badge/Steam%20native%20filters-compatible-2a475e?style=flat-square&logo=steam&logoColor=white)](#steam选项原生筛选)
+<p align="center">
+  <a href="#安装与更新"><img src="https://img.shields.io/badge/version-1.3.0-blue?style=flat-square" alt="Version 1.3.0"></a>
+  <a href="#兼容性验证范围与限制"><img src="https://img.shields.io/badge/status-stable-brightgreen?style=flat-square" alt="Stable"></a>
+  <a href="https://github.com/datou1996/steam-tag-filter/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License"></a>
+  <a href="#仓库文件"><img src="https://img.shields.io/badge/language-JavaScript-yellow?style=flat-square&amp;logo=javascript&amp;logoColor=black" alt="JavaScript"></a>
+</p>
 
-[![GitHub stars](https://img.shields.io/github/stars/datou1996/steam-tag-filter?style=flat-square&logo=github&label=stars)](https://github.com/datou1996/steam-tag-filter/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/datou1996/steam-tag-filter?style=flat-square&logo=github&label=forks)](https://github.com/datou1996/steam-tag-filter/forks)
-[![Open issues](https://img.shields.io/github/issues/datou1996/steam-tag-filter?style=flat-square&logo=github&label=issues)](https://github.com/datou1996/steam-tag-filter/issues)
-[![Last commit](https://img.shields.io/github/last-commit/datou1996/steam-tag-filter/main?style=flat-square&logo=git&logoColor=white&label=last%20commit)](https://github.com/datou1996/steam-tag-filter/commits/main)
+<p align="center">
+  <a href="#安装与更新"><img src="https://img.shields.io/badge/userscript-Tampermonkey%20%7C%20Violentmonkey-orange?style=flat-square" alt="Userscript: Tampermonkey or Violentmonkey"></a>
+  <a href="#兼容性验证范围与限制"><img src="https://img.shields.io/badge/tested-Chrome%20%2B%20Tampermonkey-brightgreen?style=flat-square&amp;logo=googlechrome&amp;logoColor=white" alt="Tested with Chrome and Tampermonkey"></a>
+  <a href="#支持的页面与地址"><img src="https://img.shields.io/badge/Steam-games%20%7C%20wishlist-1b2838?style=flat-square&amp;logo=steam&amp;logoColor=white" alt="Supports Steam games and wishlist"></a>
+  <a href="#steam选项原生筛选"><img src="https://img.shields.io/badge/Steam%20native%20filters-compatible-2a475e?style=flat-square&amp;logo=steam&amp;logoColor=white" alt="Compatible with Steam native filters"></a>
+</p>
 
-[![一键安装 Steam 游戏库与愿望单标签筛选](install-button.svg)](https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js)
+<p align="center">
+  <a href="https://github.com/datou1996/steam-tag-filter"><img src="https://img.shields.io/github/stars/datou1996/steam-tag-filter?style=flat-square&amp;logo=github&amp;label=stars" alt="GitHub stars"></a>
+  <a href="https://github.com/datou1996/steam-tag-filter/forks"><img src="https://img.shields.io/github/forks/datou1996/steam-tag-filter?style=flat-square&amp;logo=github&amp;label=forks" alt="GitHub forks"></a>
+  <a href="https://github.com/datou1996/steam-tag-filter/issues"><img src="https://img.shields.io/github/issues/datou1996/steam-tag-filter?style=flat-square&amp;logo=github&amp;label=issues" alt="Open issues"></a>
+  <a href="https://github.com/datou1996/steam-tag-filter/commits/main"><img src="https://img.shields.io/github/last-commit/datou1996/steam-tag-filter/main?style=flat-square&amp;logo=git&amp;logoColor=white&amp;label=last%20commit" alt="Last commit"></a>
+</p>
 
-> **一键安装：** 先安装浏览器扩展 [Tampermonkey](https://www.tampermonkey.net/) 或兼容的 Violentmonkey，再点击上面的按钮，并在安装确认页点击「安装」。
->
-> - **当前正式版：v1.3.0**，从 `main` 分支更新。
-> - 同时支持 Steam 社区游戏列表和商店公开愿望单；愿望单筛选会更新 Steam 原生卡片与「个项目」计数，而不只是修改插件自己的面板。
-> - 仓库主页：[datou1996/steam-tag-filter](https://github.com/datou1996/steam-tag-filter) · [问题反馈](https://github.com/datou1996/steam-tag-filter/issues)
+<p align="center">
+  <a href="https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js"><img src="https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/install-button.svg" alt="一键安装 Steam 游戏库与愿望单标签筛选" width="420"></a>
+</p>
+
+<p align="center">
+  <sub>先安装 Tampermonkey 或兼容的 Violentmonkey，再点击上方按钮一键安装。</sub><br>
+  <sub>正式版 <code>v1.3.0</code> · 从 <code>main</code> 分支更新 · 仅修改当前页面视图，不修改 Steam 账号数据</sub><br>
+  <sub><a href="https://github.com/datou1996/steam-tag-filter">GitHub 仓库</a> · <a href="https://github.com/datou1996/steam-tag-filter/issues">问题反馈</a></sub>
+</p>
+
+---
 
 这是一个面向 Steam 社区游戏列表和商店愿望单的用户脚本。脚本读取当前页面已经加载的条目，通过 Steam 商店公开接口取得各游戏的社区标签，在页面内显示标签筛选面板，并将筛选结果应用到 Steam 原生列表。
 
