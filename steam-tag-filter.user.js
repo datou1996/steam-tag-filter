@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.13
+// @version      1.3.0-beta.14
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -114,6 +114,8 @@
   let apiRateLimitLevel = 0;
   let wishlistApplyingOwnWrite = false;
   let wishlistLastOwnWriteAt = 0;
+  let wishlistActiveNativeHash = '';
+  const wishlistNativeBaselines = new Map();
   const wishlistSelfApplied = new WeakSet();
 
   let cache = loadCache();
@@ -1357,13 +1359,13 @@
       return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
     };
     window[key] = {
-      version: 13,
+      version: 14,
       snapshot() {
         try {
           const client = findClient();
           const query = client && findQuery(client, '', true);
           if (!query) return JSON.stringify({ ok: false });
-          return JSON.stringify({ ok: true, data: query.state.data });
+          return JSON.stringify({ ok: true, hash: query.queryHash, data: query.state.data });
         } catch (error) {
           return JSON.stringify({ ok: false, error: String((error && error.message) || error) });
         }
@@ -1473,7 +1475,12 @@
       const incoming = query.state && query.state.data;
       if (!incoming || !Array.isArray(incoming.items)) return;
       // 原生排序/搜索是在当前可见结果上重新排列；返回的长度仍等于筛选命中数，不能把它当成全量新基准。
-      if (filterApplied && selected.size > 0 && incoming.items.length === lastMatched) {
+      if (
+        filterApplied &&
+        selected.size > 0 &&
+        incoming.items.length === lastMatched &&
+        (!wishlistActiveNativeHash || query.queryHash === wishlistActiveNativeHash)
+      ) {
         // Steam 排序会切换到新的 Query 实例；记住它，后续改选或清空必须写入这个活跃实例。
         wishlistQueryRef = query;
         return;
@@ -1483,16 +1490,53 @@
       if (query === wishlistQueryRef && incoming === wishlistOriginalData) return;
       // 沙箱缓存的引用可能晚于页面主世界更新；以此时真正渲染的视图为准，而不是事件来自哪一份旧缓存。
       let nextData = incoming;
+      let snapshotData = null;
+      let snapshotHash = '';
       const liveBridge = pageWindow[WISHLIST_BRIDGE_KEY];
       if (liveBridge && typeof liveBridge.snapshot === 'function') {
         try {
           const snapshot = JSON.parse(liveBridge.snapshot());
-          if (snapshot.ok && snapshot.data && Array.isArray(snapshot.data.items)) nextData = snapshot.data;
+          if (snapshot.ok && snapshot.data && Array.isArray(snapshot.data.items)) {
+            snapshotData = snapshot.data;
+            snapshotHash = snapshot.hash || '';
+            nextData = snapshot.data;
+          }
         } catch (_) {
           // 快照暂不可用时退回事件携带的数据。
         }
       }
+      let restoredNativeBaseline = false;
+      if (snapshotHash && snapshotHash !== wishlistActiveNativeHash) {
+        wishlistActiveNativeHash = snapshotHash;
+        // 每个 Steam 原生筛选视图保存自己的未套用标签的基准；再次切回时缓存里可能还留着上次的标签结果。
+        const savedBaseline = wishlistNativeBaselines.get(snapshotHash);
+        if (savedBaseline) {
+          nextData = savedBaseline;
+          restoredNativeBaseline = true;
+        } else {
+          wishlistNativeBaselines.set(snapshotHash, nextData);
+        }
+      } else if (snapshotHash && !filterApplied && !restoredNativeBaseline) {
+        wishlistNativeBaselines.set(snapshotHash, nextData);
+      }
       if (filterApplied && selected.size > 0 && nextData.items.length === lastMatched) return;
+      if (
+        restoredNativeBaseline &&
+        selected.size === 0 &&
+        snapshotData &&
+        snapshotData.items.length !== nextData.items.length
+      ) {
+        // 已清空标签后再次切回曾被改写的原生视图：立即把未筛选的原生结果还原到当前缓存。
+        try {
+          wishlistApplyingOwnWrite = true;
+          if (!writeWishlistView(nextData)) queryClient.setQueryData(query.queryKey, nextData);
+        } catch (_) {
+          // 写入失败时仍更新面板基准，下一次用户操作会再次尝试。
+        } finally {
+          wishlistLastOwnWriteAt = Date.now();
+          wishlistApplyingOwnWrite = false;
+        }
+      }
       wishlistQueryRef = query;
       wishlistOriginalData = nextData;
       wishlistOriginalItems = nextData.items;
@@ -2014,6 +2058,7 @@
     queryClient = found.client;
     wishlistQueryRef = found.query;
     let initialData = found.query.state.data;
+    let initialHash = '';
     if (bridge && typeof bridge.snapshot === 'function') {
       for (let attempt = 0; attempt < 50 && !destroyed; attempt++) {
         try {
@@ -2034,6 +2079,7 @@
           // 水合早期可能只有全量缓存；必须等页面主世界快照与原生“个项目”计数一致。
           if (length && (nativeCount === null ? document.readyState === 'complete' && attempt >= 6 : length === nativeCount)) {
             initialData = snapshot.data;
+            initialHash = snapshot.hash || '';
             break;
           }
         } catch (_) {
@@ -2041,6 +2087,10 @@
         }
         await sleep(150);
       }
+    }
+    if (initialHash) {
+      wishlistActiveNativeHash = initialHash;
+      wishlistNativeBaselines.set(initialHash, initialData);
     }
     wishlistOriginalData = initialData;
     wishlistOriginalItems = wishlistOriginalData.items;
