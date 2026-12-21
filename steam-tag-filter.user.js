@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.7
+// @version      1.3.0-beta.8
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -1217,19 +1217,43 @@
 
   function findWishlistQuery(client) {
     if (!client) return null;
-    return (
-      client
-        .getQueryCache()
-        .getAll()
-        .find(
-          (query) =>
-            Array.isArray(query.queryKey) &&
-            query.queryKey[0] === 'WishlistSortedFiltered' &&
-            query.state &&
-            query.state.data &&
-            Array.isArray(query.state.data.items)
-        ) || null
-    );
+    const candidates = client
+      .getQueryCache()
+      .getAll()
+      .filter(
+        (query) =>
+          Array.isArray(query.queryKey) &&
+          query.queryKey[0] === 'WishlistSortedFiltered' &&
+          query.state &&
+          query.state.data &&
+          Array.isArray(query.state.data.items)
+      );
+    if (!candidates.length) return null;
+    if (candidates.length === 1) return candidates[0];
+    // 页面会为不同的 Steam 原生平台/选项/排序保留多个同名缓存项；用当前已渲染的卡片识别活跃视图。
+    const visibleIds = new Set();
+    for (const anchor of document.querySelectorAll('#StoreTemplate a[href*="/app/"]')) {
+      const rect = anchor.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const match = anchor.href.match(/\/app\/(\d+)/);
+      if (match) visibleIds.add(Number(match[1]));
+    }
+    if (visibleIds.size) {
+      let best = null;
+      let bestScore = 0;
+      for (const query of candidates) {
+        let score = 0;
+        for (const item of query.state.data.items.slice(0, 80)) {
+          if (item && visibleIds.has(Number(item.appid))) score++;
+        }
+        if (score > bestScore) {
+          best = query;
+          bestScore = score;
+        }
+      }
+      if (best) return best;
+    }
+    return candidates.find((query) => query.observers && query.observers.length > 0) || candidates[0];
   }
 
   async function waitForWishlistQuery(timeoutMs = 30000) {
@@ -1310,6 +1334,7 @@
       return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
     };
     window[key] = {
+      version: 8,
       write(json, preferredHash) {
         try {
           const client = findClient();
