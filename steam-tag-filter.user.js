@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.14
+// @version      1.3.0-beta.15
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -1359,7 +1359,7 @@
       return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
     };
     window[key] = {
-      version: 14,
+      version: 15,
       snapshot() {
         try {
           const client = findClient();
@@ -1474,6 +1474,10 @@
       if (!Array.isArray(key) || key[0] !== 'WishlistSortedFiltered') return;
       const incoming = query.state && query.state.data;
       if (!incoming || !Array.isArray(incoming.items)) return;
+      const debugState = pageWindow.__stfDebugState || (pageWindow.__stfDebugState = { events: [] });
+      const debugEvent = { from: query.queryKey[3], len: incoming.items.length, activeBefore: wishlistActiveNativeHash, selected: selected.size, applied: filterApplied };
+      debugState.events.push(debugEvent);
+      if (debugState.events.length > 30) debugState.events.shift();
       // 原生排序/搜索是在当前可见结果上重新排列；返回的长度仍等于筛选命中数，不能把它当成全量新基准。
       if (
         filterApplied &&
@@ -1500,6 +1504,9 @@
             snapshotData = snapshot.data;
             snapshotHash = snapshot.hash || '';
             nextData = snapshot.data;
+            debugEvent.snapshot = snapshot.data.items.length;
+            debugEvent.snapshotHash = snapshotHash;
+            debugEvent.saved = wishlistNativeBaselines.get(snapshotHash) ? wishlistNativeBaselines.get(snapshotHash).items.length : null;
           }
         } catch (_) {
           // 快照暂不可用时退回事件携带的数据。
@@ -1541,6 +1548,10 @@
       wishlistOriginalData = nextData;
       wishlistOriginalItems = nextData.items;
       visibleTotal = nextData.items.length;
+      debugEvent.baseline = visibleTotal;
+      debugEvent.activeAfter = wishlistActiveNativeHash;
+      debugState.active = wishlistActiveNativeHash;
+      debugState.baselines = Array.from(wishlistNativeBaselines).map(([h, d]) => [h, d.items.length]);
       scheduleWishlistRefresh();
     });
   }
@@ -2091,6 +2102,7 @@
     if (initialHash) {
       wishlistActiveNativeHash = initialHash;
       wishlistNativeBaselines.set(initialHash, initialData);
+      pageWindow.__stfDebugState = { active: initialHash, baselines: [[initialHash, initialData.items.length]], events: [] };
     }
     wishlistOriginalData = initialData;
     wishlistOriginalItems = wishlistOriginalData.items;
