@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.19
+// @version      1.3.0-beta.20
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -1332,6 +1332,25 @@
             query.state.data &&
             Array.isArray(query.state.data.items)
         );
+      // Steam 各种原生选项会保留多个同名缓存；当前原生“个项目”计数是最直接的活跃视图标识。
+      const nativeCount = (() => {
+        const text = (document.querySelector('#StoreTemplate') || document).innerText || '';
+        for (const line of text.split('\n')) {
+          const matched = line.trim().match(/^([\d.,\s\u00a0]+?)\s*(?:个项目|个項目|items?|件)$/i);
+          if (matched) {
+            const parsed = Number(matched[1].replace(/\D/g, ''));
+            if (Number.isInteger(parsed)) return parsed;
+          }
+        }
+        return null;
+      })();
+      let candidates = matches;
+      if (nativeCount !== null) {
+        const sameCount = matches.filter((query) => query.state.data.items.length === nativeCount);
+        if (sameCount.length === 1) return sameCount[0];
+        if (sameCount.length > 1) candidates = sameCount;
+        else if (requireRendered) return null;
+      }
       // 沙箱里的 React 引用与页面主世界可能不同；以页面当前真正渲染的第一张卡片为准。
       let firstRendered = 0;
       for (const anchor of document.querySelectorAll('#StoreTemplate a[href*="/app/"]')) {
@@ -1344,7 +1363,7 @@
         }
       }
       if (firstRendered) {
-        const renderedQuery = matches.find((query) =>
+        const renderedQuery = candidates.find((query) =>
           query.state.data.items.slice(0, 3).some((item) => item && Number(item.appid) === firstRendered)
         );
         if (renderedQuery) return renderedQuery;
@@ -1353,13 +1372,19 @@
         return null;
       }
       if (preferredHash) {
-        const exact = matches.find((query) => query.queryHash === preferredHash);
+        const exact = candidates.find((query) => query.queryHash === preferredHash);
         if (exact) return exact;
       }
-      return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
+      return (
+        candidates
+          .filter((query) => query.observers && query.observers.length > 0)
+          .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0] ||
+        candidates[0] ||
+        null
+      );
     };
     window[key] = {
-      version: 19,
+      version: 20,
       snapshot() {
         try {
           const client = findClient();
