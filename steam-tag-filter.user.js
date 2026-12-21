@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.1
+// @version      1.3.0-beta.2
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -37,6 +37,7 @@
   const BATCH_SIZE = 200;
   const CONCURRENCY = 4;
   const HOST_ID = 'steam-tag-filter-host';
+  const WISHLIST_BRIDGE_KEY = '__steamTagFilterWishlistBridgeV1';
   const isWishlistMode =
     pageWindow.location.hostname === 'store.steampowered.com' &&
     pageWindow.location.pathname.startsWith('/wishlist/');
@@ -111,6 +112,7 @@
   let wishlistLastCacheSave = 0;
   let apiRateLimitUntil = 0;
   let apiRateLimitLevel = 0;
+  let wishlistApplyingOwnWrite = false;
   const wishlistSelfApplied = new WeakSet();
 
   let cache = loadCache();
@@ -925,18 +927,33 @@
     if (root && host.parentNode !== root) root.appendChild(host);
   }
 
-  function mountWishlistUI() {
-    if (!host) return;
+  function findWishlistToolbar() {
     const root = document.querySelector('#StoreTemplate');
-    if (!root || !root.parentNode) return;
-    // 愿望单是新版 React 根节点。挂到根节点外面，避免虚拟列表重排时把面板挪进游戏卡片。
-    if (host.parentNode !== root.parentNode || host.nextElementSibling !== root) {
-      root.parentNode.insertBefore(host, root);
+    if (!root) return null;
+    for (const input of root.querySelectorAll('input')) {
+      if (input.type !== 'text' && input.type !== 'search') continue;
+      const toolbar = input.closest('.Panel');
+      if (!toolbar) continue;
+      const row = toolbar.parentElement;
+      // 原生愿望单的标题、导出、搜索/排序工具栏同属主内容区的一个直接子级。
+      if (row && row.parentElement && row.parentElement.tagName === 'SECTION') return toolbar;
     }
-    // 固定在视口顶部并在文档流中占一行，页面滚动后仍可随时展开或收起。
-    host.style.cssText =
-      'display:block;position:sticky;top:8px;z-index:2147483000;' +
-      'width:min(1160px,calc(100% - 32px));margin:12px auto;';
+    return null;
+  }
+
+  function mountWishlistUI() {
+    if (!host || destroyed) return;
+    const toolbar = findWishlistToolbar();
+    if (!toolbar || !toolbar.parentElement) {
+      // React 重排的短暂间隙不挂到页头等待，稍后重试放回愿望单标题下方。
+      if (!host.isConnected) setTimeout(() => { if (!destroyed) mountWishlistUI(); }, 250);
+      return;
+    }
+    const container = toolbar.parentElement;
+    if (host.parentNode !== container || host.nextElementSibling !== toolbar) {
+      container.insertBefore(host, toolbar);
+    }
+    host.style.cssText = 'display:block';
   }
 
   function setCollapsed(collapsed) {
@@ -1226,6 +1243,111 @@
     return null;
   }
 
+  // 在页面主世界查找真正的活跃 QueryClient 并写入筛选后的视图。
+  // 该函数会被序列化到页面脚本中，不能引用外部变量。
+  function wishlistPageBridge() {
+    const key = '__steamTagFilterWishlistBridgeV1';
+    if (window[key]) return;
+    const isClient = (value) =>
+      value &&
+      (typeof value === 'object' || typeof value === 'function') &&
+      typeof value.getQueryCache === 'function' &&
+      typeof value.setQueryData === 'function';
+    const findClient = () => {
+      const ssr = window.SSR;
+      const root = ssr && ssr.reactRoot && (ssr.reactRoot._internalRoot || ssr.reactRoot);
+      const start = root && (root.current || root);
+      if (!start) return null;
+      const stack = [start];
+      const seen = new Set();
+      while (stack.length) {
+        const fiber = stack.pop();
+        if (!fiber || seen.has(fiber)) continue;
+        seen.add(fiber);
+        if (fiber.sibling) stack.push(fiber.sibling);
+        if (fiber.child) stack.push(fiber.child);
+        const direct = [
+          fiber.memoizedProps && fiber.memoizedProps.value,
+          fiber.memoizedState,
+          fiber.memoizedState && fiber.memoizedState.memoizedState,
+        ];
+        for (const value of direct) {
+          if (isClient(value)) return value;
+          if (value && Array.isArray(value.deps) && isClient(value.deps[0])) return value.deps[0];
+        }
+        let hook = fiber.memoizedState;
+        let guard = 0;
+        while (hook && typeof hook === 'object' && guard++ < 100) {
+          const values = [hook.memoizedState, hook.deps && hook.deps[0]];
+          if (hook.memoizedState && typeof hook.memoizedState === 'object') {
+            values.push(hook.memoizedState.deps && hook.memoizedState.deps[0], hook.memoizedState.current);
+          }
+          if (Array.isArray(hook.memoizedState)) {
+            for (let i = 0; i < Math.min(hook.memoizedState.length, 8); i++) values.push(hook.memoizedState[i]);
+          }
+          for (const value of values) if (isClient(value)) return value;
+          hook = hook.next;
+        }
+      }
+      return null;
+    };
+    const findQuery = (client) => {
+      const matches = client
+        .getQueryCache()
+        .getAll()
+        .filter(
+          (query) =>
+            Array.isArray(query.queryKey) &&
+            query.queryKey[0] === 'WishlistSortedFiltered' &&
+            query.state &&
+            query.state.data &&
+            Array.isArray(query.state.data.items)
+        );
+      return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
+    };
+    window[key] = {
+      write(json) {
+        try {
+          const client = findClient();
+          const query = client && findQuery(client);
+          if (!client || !query) return JSON.stringify({ ok: false, error: '未找到活跃的愿望单查询' });
+          const data = JSON.parse(json);
+          if (!data || !Array.isArray(data.items)) return JSON.stringify({ ok: false, error: '筛选数据格式无效' });
+          if (typeof query.setOptions === 'function') query.setOptions({ structuralSharing: false });
+          client.setQueryData(query.queryKey, data);
+          const current = query.state.data;
+          return JSON.stringify({ ok: true, length: current && Array.isArray(current.items) ? current.items.length : -1 });
+        } catch (error) {
+          return JSON.stringify({ ok: false, error: String((error && error.message) || error) });
+        }
+      },
+    };
+  }
+
+  function installWishlistPageBridge() {
+    if (pageWindow[WISHLIST_BRIDGE_KEY]) return pageWindow[WISHLIST_BRIDGE_KEY];
+    try {
+      const script = document.createElement('script');
+      script.textContent = `(${wishlistPageBridge.toString()})();`;
+      // Steam 的 CSP 只允许带页面 nonce 的内联脚本；复用现有 nonce 才能进入页面主世界。
+      const nonceOwner = document.querySelector('script[nonce]');
+      if (nonceOwner) script.nonce = nonceOwner.nonce || nonceOwner.getAttribute('nonce') || '';
+      (document.head || document.documentElement).appendChild(script);
+      script.remove();
+    } catch (error) {
+      console.warn('[Steam 标签筛选] 安装愿望单页面桥接失败', error);
+    }
+    return pageWindow[WISHLIST_BRIDGE_KEY] || null;
+  }
+
+  function writeWishlistView(data) {
+    const bridge = pageWindow[WISHLIST_BRIDGE_KEY];
+    if (!bridge || typeof bridge.write !== 'function') return false;
+    const result = JSON.parse(bridge.write(JSON.stringify(data)));
+    if (!result.ok) throw new Error(result.error || '愿望单页面写入失败');
+    return true;
+  }
+
   function applyWishlistFilter() {
     if (!queryClient || !wishlistQueryRef || !wishlistOriginalData || destroyed) return;
     const active = selected.size > 0;
@@ -1239,7 +1361,9 @@
         const selectedIds = Array.from(selected);
         items = wishlistOriginalItems.filter((item) => matchesSelected(item, selectedIds));
       }
-      const nextData = active ? { ...wishlistOriginalData, items } : wishlistOriginalData;
+      const nextData = active
+        ? { ...wishlistOriginalData, items, __steamTagFilterWishlistView: true }
+        : wishlistOriginalData;
       const liveQuery = wishlistQueryRef;
       if (active) {
         if (typeof liveQuery.setOptions === 'function') {
@@ -1248,7 +1372,12 @@
         // setQueryData 会同步发出缓存事件；记录自己写入的对象，避免误当成 Steam 的新列表。
         wishlistSelfApplied.add(nextData);
       }
-      queryClient.setQueryData(liveQuery.queryKey, nextData);
+      wishlistApplyingOwnWrite = true;
+      try {
+        if (!writeWishlistView(nextData)) queryClient.setQueryData(liveQuery.queryKey, nextData);
+      } finally {
+        wishlistApplyingOwnWrite = false;
+      }
       filterApplied = active;
       updateCount(items.length);
     } catch (error) {
@@ -1273,13 +1402,15 @@
     if (!queryClient || queryUnsubscribe) return;
     queryUnsubscribe = queryClient.getQueryCache().subscribe((event) => {
       if (destroyed || !event || !event.query) return;
+      // setQueryData 的通知是同步的；自己写入期间触发的缓存事件不能当成 Steam 的新列表。
+      if (wishlistApplyingOwnWrite) return;
       const query = event.query;
       const key = query.queryKey;
       if (!Array.isArray(key) || key[0] !== 'WishlistSortedFiltered') return;
       const incoming = query.state && query.state.data;
       if (!incoming || !Array.isArray(incoming.items)) return;
       // 忽略本脚本写入的数据；只接收 Steam 自己重新获取的完整或原生筛选后的列表。
-      if (wishlistSelfApplied.has(incoming)) return;
+      if (incoming.__steamTagFilterWishlistView === true || wishlistSelfApplied.has(incoming)) return;
       if (query === wishlistQueryRef && incoming === wishlistOriginalData) return;
       wishlistQueryRef = query;
       wishlistOriginalData = incoming;
@@ -1727,7 +1858,13 @@
     try {
       if (isWishlistMode) {
         if (queryClient && wishlistQueryRef && wishlistOriginalData) {
-          queryClient.setQueryData(wishlistQueryRef.queryKey, wishlistOriginalData);
+          let restored = false;
+          try {
+            restored = writeWishlistView(wishlistOriginalData);
+          } catch (error) {
+            console.warn('[Steam 标签筛选] 通过页面桥接还原愿望单失败，尝试直接还原。', error);
+          }
+          if (!restored) queryClient.setQueryData(wishlistQueryRef.queryKey, wishlistOriginalData);
           filterApplied = false;
         }
       } else {
@@ -1744,6 +1881,7 @@
       // 忽略。
     }
     if (host) host.remove();
+    if (pageWindow[WISHLIST_BRIDGE_KEY]) delete pageWindow[WISHLIST_BRIDGE_KEY];
     if (pageWindow.__steamTagFilterCleanup === cleanup) delete pageWindow.__steamTagFilterCleanup;
   }
 
@@ -1789,6 +1927,7 @@
       console.warn('[Steam 标签筛选] 未能定位 Steam 愿望单，页面可能未公开或页面结构已变化。');
       return;
     }
+    installWishlistPageBridge();
     queryClient = found.client;
     wishlistQueryRef = found.query;
     wishlistOriginalData = found.query.state.data;
