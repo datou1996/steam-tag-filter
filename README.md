@@ -1,5 +1,20 @@
 # Steam 游戏库与愿望单标签筛选
 
+[![Version 1.3.0](https://img.shields.io/badge/version-1.3.0-blue?style=flat-square)](#安装与更新)
+[![MIT License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
+[![Stable](https://img.shields.io/badge/status-stable-brightgreen?style=flat-square)](#兼容性验证范围与限制)
+[![JavaScript](https://img.shields.io/badge/language-JavaScript-yellow?style=flat-square&logo=javascript&logoColor=black)](#仓库文件)
+
+[![Userscript](https://img.shields.io/badge/userscript-Tampermonkey%20%7C%20Violentmonkey-orange?style=flat-square)](#安装与更新)
+[![Tested with Chrome and Tampermonkey](https://img.shields.io/badge/tested-Chrome%20%2B%20Tampermonkey-brightgreen?style=flat-square&logo=googlechrome&logoColor=white)](#兼容性验证范围与限制)
+[![Steam games and wishlist](https://img.shields.io/badge/Steam-games%20%7C%20wishlist-1b2838?style=flat-square&logo=steam&logoColor=white)](#支持的页面与地址)
+[![Steam native filters compatible](https://img.shields.io/badge/Steam%20native%20filters-compatible-2a475e?style=flat-square&logo=steam&logoColor=white)](#steam选项原生筛选)
+
+[![GitHub stars](https://img.shields.io/github/stars/datou1996/steam-tag-filter?style=flat-square&logo=github&label=stars)](https://github.com/datou1996/steam-tag-filter/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/datou1996/steam-tag-filter?style=flat-square&logo=github&label=forks)](https://github.com/datou1996/steam-tag-filter/forks)
+[![Open issues](https://img.shields.io/github/issues/datou1996/steam-tag-filter?style=flat-square&logo=github&label=issues)](https://github.com/datou1996/steam-tag-filter/issues)
+[![Last commit](https://img.shields.io/github/last-commit/datou1996/steam-tag-filter/main?style=flat-square&logo=git&logoColor=white&label=last%20commit)](https://github.com/datou1996/steam-tag-filter/commits/main)
+
 [![一键安装 Steam 游戏库与愿望单标签筛选](install-button.svg)](https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js)
 
 > **一键安装：** 先安装浏览器扩展 [Tampermonkey](https://www.tampermonkey.net/) 或兼容的 Violentmonkey，再点击上面的按钮，并在安装确认页点击「安装」。
