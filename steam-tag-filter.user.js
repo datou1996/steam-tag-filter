@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.2.2
+// @version      1.2.3
 // @description  在任意用户的 Steam 游戏列表页按社区标签筛选，支持所有游戏、最近玩过、已完成、已关注，多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -795,9 +795,9 @@
       <div class="stf-top">
         <div class="stf-title">${TAG_ICON}<span>按标签筛选游戏</span></div>
         <div class="stf-count" id="count" aria-live="polite"></div>
-        <button type="button" class="stf-toggle" id="toggle" aria-expanded="true" title="收起或展开筛选面板">收起</button>
+        <button type="button" class="stf-toggle" id="toggle" aria-expanded="false" title="收起或展开筛选面板">展开</button>
       </div>
-      <div class="stf-body" id="body">
+      <div class="stf-body" id="body" hidden>
         <div class="stf-controls">
           <div class="stf-modes" role="group" aria-label="多标签匹配方式">
             <button type="button" class="stf-mode" id="modeAll" aria-pressed="true" title="必须同时拥有全部已选标签">同时包含</button>
