@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.16
+// @version      1.3.0-beta.17
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -1359,7 +1359,7 @@
       return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
     };
     window[key] = {
-      version: 16,
+      version: 17,
       snapshot() {
         try {
           const client = findClient();
@@ -1555,6 +1555,11 @@
       wishlistOriginalData = nextData;
       wishlistOriginalItems = nextData.items;
       visibleTotal = nextData.items.length;
+      if (restoredNativeBaseline && filterApplied && selected.size > 0) {
+        // 快照是旧标签结果；先按还原后的原生基准算出应命中数，阻止紧随其后的迟到缓存通知误覆盖。
+        lastMatched = nextData.items.filter((item) => matchesSelected(item, Array.from(selected))).length;
+        debugEvent.projected = lastMatched;
+      }
       debugEvent.baseline = visibleTotal;
       debugEvent.activeAfter = wishlistActiveNativeHash;
       debugState.active = wishlistActiveNativeHash;
