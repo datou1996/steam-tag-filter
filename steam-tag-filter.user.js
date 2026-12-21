@@ -1,0 +1,1591 @@
+// ==UserScript==
+// @name         Steam 游戏库标签筛选
+// @namespace    local.steam-tag-filter
+// @version      1.2.1
+// @description  在任意用户的 Steam 游戏列表页按社区标签筛选，支持所有游戏、最近玩过、已完成、已关注，多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
+// @author       Jerre Jiang
+// @contributor  DeepSeek Harness AI Assistant
+// @copyright    2026 Jerre Jiang
+// @license      MIT
+// @homepageURL  https://github.com/datou1996/steam-tag-filter
+// @supportURL   https://github.com/datou1996/steam-tag-filter/issues
+// @downloadURL  https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js
+// @updateURL    https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js
+// @match        https://steamcommunity.com/id/*/games*
+// @match        https://steamcommunity.com/profiles/*/games*
+// @match        https://steamcommunity.com/my/games*
+// @run-at       document-idle
+// @grant        none
+// ==/UserScript==
+
+// 作者：Jerre Jiang（GitHub: @datou1996）
+// 制作：DeepSeek Harness AI 助手
+
+(function () {
+  'use strict';
+
+  const API_ROOT = 'https://api.steampowered.com';
+  const BROWSE_API = API_ROOT + '/IStoreBrowseService/GetItems/v1/';
+  const TAG_NAME_API = API_ROOT + '/IStoreService/GetLocalizedNameForTags/v1/';
+  const CACHE_VERSION = 1;
+  const BATCH_SIZE = 200;
+  const CONCURRENCY = 4;
+  const HOST_ID = 'steam-tag-filter-host';
+
+  // 热重载 / 重复注入时，先恢复旧实例改过的页面数据。
+  if (typeof window.__steamTagFilterCleanup === 'function') {
+    try {
+      window.__steamTagFilterCleanup();
+    } catch (_) {
+      // 忽略旧实例清理错误。
+    }
+  }
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const locale = pickLocale();
+  const countryCode = pickCountryCode();
+  const cacheKey = `steam-tag-filter:v${CACHE_VERSION}:${locale}`;
+
+  let queryClient = null;
+  let queryKey = null;
+  let ownedQuery = null;
+  let achievementQueryRef = null;
+  let followedQueryRef = null;
+  let viewedSteamId = null;
+  let originalGames = [];
+  let originalVisibleGames = [];
+  let ownedVisibleTotal = 0;
+  let originalRecentGames = [];
+  let originalPerfectMap = new Map();
+  let originalFollowedMap = new Map();
+  let viewLoaderData = null;
+  let activeTab = 'all';
+  let tabTotals = {};
+  let visibleTotal = 0;
+  let lastApplied = [];
+  const selfAppliedArrays = new WeakSet();
+  let filterApplied = false;
+  let queryUnsubscribe = null;
+  let abortController = new AbortController();
+  let destroyed = false;
+  let cacheWriteFailed = false;
+
+  let host = null;
+  let shadow = null;
+  let ui = null;
+  let observer = null;
+  let selected = new Set();
+  let mode = 'all';
+  let tagStats = [];
+  let tagButtons = new Map();
+  let failedIds = [];
+  let failedNameCount = 0;
+  let isLoadingTags = false;
+  let loadingPromise = null;
+  let pendingTagLoad = false;
+  let needsViewRefresh = false;
+  let routeTimer = null;
+  let lastRouteHref = '';
+  let lastMatched = 0;
+  let tabSettlingUntil = 0;
+  let lastReconcileAttempt = 0;
+  let verifyUntil = 0;
+  let navigationEventsAttached = false;
+  let mountScheduled = false;
+  let refreshScheduled = false;
+
+  let cache = loadCache();
+
+  function pickLocale() {
+    try {
+      const fromSteam = window.Config && window.Config.LANGUAGE;
+      if (typeof fromSteam === 'string' && /^[a-z0-9_]+$/i.test(fromSteam)) {
+        return fromSteam;
+      }
+    } catch (_) {
+      // 使用默认值。
+    }
+    return navigator.language.toLowerCase().startsWith('zh') ? 'schinese' : 'english';
+  }
+
+  function pickCountryCode() {
+    try {
+      const code = window.UserConfig && window.UserConfig.country_code;
+      if (typeof code === 'string' && /^[A-Za-z]{2}$/.test(code)) {
+        return code.toUpperCase();
+      }
+    } catch (_) {
+      // 使用默认值。
+    }
+    return 'CN';
+  }
+
+  function emptyCache() {
+    return {
+      version: CACHE_VERSION,
+      locale,
+      savedAt: 0,
+      apps: {},
+      names: {},
+    };
+  }
+
+  function loadCache() {
+    try {
+      const raw = window.localStorage.getItem(cacheKey);
+      if (!raw) return emptyCache();
+      const parsed = JSON.parse(raw);
+      const valid =
+        parsed &&
+        parsed.version === CACHE_VERSION &&
+        parsed.locale === locale &&
+        parsed.apps &&
+        typeof parsed.apps === 'object' &&
+        !Array.isArray(parsed.apps) &&
+        parsed.names &&
+        typeof parsed.names === 'object' &&
+        !Array.isArray(parsed.names);
+      return valid ? parsed : emptyCache();
+    } catch (_) {
+      return emptyCache();
+    }
+  }
+
+  function saveCache() {
+    if (destroyed) return;
+    try {
+      cache.savedAt = Date.now();
+      window.localStorage.setItem(cacheKey, JSON.stringify(cache));
+      cacheWriteFailed = false;
+    } catch (error) {
+      if (!cacheWriteFailed) {
+        cacheWriteFailed = true;
+        console.warn('[Steam 标签筛选] 本地缓存写入失败，本次筛选仍可正常使用。', error);
+      }
+    }
+  }
+
+  function isQueryClient(value) {
+    return (
+      value &&
+      (typeof value === 'object' || typeof value === 'function') &&
+      typeof value.getQueryCache === 'function' &&
+      typeof value.setQueryData === 'function' &&
+      typeof value.getQueryData === 'function'
+    );
+  }
+
+  // Steam 没有把游戏数组暴露在全局变量里，QueryClient 保存在 React 上下文中。
+  // 这里只读取它的公开方法（getQueryCache / setQueryData），不依赖混淆后的类名。
+  function findQueryClient() {
+    const ssr = window.SSR;
+    const root = ssr && ssr.reactRoot && (ssr.reactRoot._internalRoot || ssr.reactRoot);
+    const start = root && (root.current || root);
+    if (!start) return null;
+
+    const stack = [start];
+    const seenFibers = new Set();
+
+    while (stack.length) {
+      const fiber = stack.pop();
+      if (!fiber || seenFibers.has(fiber)) continue;
+      seenFibers.add(fiber);
+      if (fiber.sibling) stack.push(fiber.sibling);
+      if (fiber.child) stack.push(fiber.child);
+
+      const direct = [
+        fiber.memoizedProps && fiber.memoizedProps.value,
+        fiber.memoizedState,
+        fiber.memoizedState && fiber.memoizedState.memoizedState,
+      ];
+      for (const value of direct) {
+        if (isQueryClient(value)) return value;
+        if (value && Array.isArray(value.deps) && isQueryClient(value.deps[0])) {
+          return value.deps[0];
+        }
+      }
+
+      let hook = fiber.memoizedState;
+      let guard = 0;
+      while (hook && typeof hook === 'object' && guard++ < 100) {
+        const values = [hook.memoizedState, hook.deps && hook.deps[0]];
+        if (hook.memoizedState && typeof hook.memoizedState === 'object') {
+          values.push(
+            hook.memoizedState.deps && hook.memoizedState.deps[0],
+            hook.memoizedState.current
+          );
+        }
+        if (Array.isArray(hook.memoizedState)) {
+          for (let i = 0; i < Math.min(hook.memoizedState.length, 8); i++) {
+            values.push(hook.memoizedState[i]);
+          }
+        }
+        for (const value of values) {
+          if (isQueryClient(value)) return value;
+        }
+        hook = hook.next;
+      }
+    }
+    return null;
+  }
+
+  // 从当前页面的路由数据中识别正在查看的 SteamID64。
+  // loaderData[0] 可能属于登录账号自身，因此优先读取带 bOwnProfile / listData 的页面数据。
+  function detectViewedSteamId() {
+    const loaderData = window.SSR && window.SSR.loaderData;
+    if (Array.isArray(loaderData)) {
+      for (let index = loaderData.length - 1; index >= 0; index--) {
+        let data = loaderData[index];
+        if (typeof data === 'string') {
+          try {
+            data = JSON.parse(data);
+          } catch (_) {
+            continue;
+          }
+        }
+        if (
+          data &&
+          typeof data === 'object' &&
+          ('bOwnProfile' in data || data.listData) &&
+          /^\d{17}$/.test(String(data.steamid || ''))
+        ) {
+          return String(data.steamid);
+        }
+      }
+    }
+    const fromPath = window.location.pathname.match(/^\/profiles\/(\d{17})\/games(?:\/|$)/);
+    return fromPath ? fromPath[1] : null;
+  }
+
+  function findOwnedQuery(client) {
+    const queries = client
+      .getQueryCache()
+      .getAll()
+      .filter((query) => {
+        const key = query.queryKey;
+        return (
+          Array.isArray(key) &&
+          key[0] === 'OwnedGames' &&
+          /^\d{17}$/.test(String(key[1])) &&
+          query.state &&
+          Array.isArray(query.state.data) &&
+          query.state.data.length > 0
+        );
+      });
+    // 已识别出页面所属用户时只接受该用户的数据，避免误用登录账号自己的缓存。
+    if (viewedSteamId) {
+      return queries.find((query) => String(query.queryKey[1]) === viewedSteamId) || null;
+    }
+    return queries[0] || null;
+  }
+
+  async function waitForOwnedGames(timeoutMs = 60000) {
+    const started = Date.now();
+    while (!destroyed && Date.now() - started < timeoutMs) {
+      if (!viewedSteamId) viewedSteamId = detectViewedSteamId();
+      const client = findQueryClient();
+      if (client) {
+        const query = findOwnedQuery(client);
+        if (query) {
+          queryClient = client;
+          queryKey = query.queryKey.slice();
+          ownedQuery = query;
+          originalGames = query.state.data;
+          originalVisibleGames = originalGames.filter((game) => game && game.img_icon_url);
+          ownedVisibleTotal = originalVisibleGames.length;
+          lastApplied = originalGames;
+          // 页签切换时即使筛选结果内容相同，也需要让 React Query 通知订阅者重新渲染。
+          if (typeof query.setOptions === 'function') query.setOptions({ structuralSharing: false });
+          return true;
+        }
+      }
+      await sleep(400);
+    }
+    return false;
+  }
+
+  function readTabFromLocation() {
+    const raw = new URLSearchParams(window.location.search).get('tab');
+    if (raw === 'all') return 'all';
+    if (raw === 'completed' || raw === 'perfect') return 'perfect';
+    if (raw === 'followed') return 'followed';
+    // 最近玩过是 Steam 的默认页签。
+    return 'recent';
+  }
+
+  function normalizeLoaderEntry(entry) {
+    if (!entry) return null;
+    if (typeof entry === 'string') {
+      try {
+        return JSON.parse(entry);
+      } catch (_) {
+        return null;
+      }
+    }
+    return typeof entry === 'object' ? entry : null;
+  }
+
+  function findViewLoaderData() {
+    const ssr = window.SSR;
+    const reactRoot = ssr && ssr.reactRoot && (ssr.reactRoot._internalRoot || ssr.reactRoot);
+    const startFiber = reactRoot && (reactRoot.current || reactRoot);
+
+    // H()/useLoaderData() 读取的是 LoaderContext Provider 的 value.loaderData，
+    // 它与根元素 props.loaderData 并非同一个对象；修改前者才能影响页签数据。
+    if (startFiber) {
+      const stack = [startFiber];
+      const seenFibers = new Set();
+      let visited = 0;
+      while (stack.length && visited++ < 30000) {
+        const fiber = stack.pop();
+        if (!fiber || seenFibers.has(fiber)) continue;
+        seenFibers.add(fiber);
+        const value = fiber.memoizedProps && fiber.memoizedProps.value;
+        const data = value && value.loaderData;
+        if (data && data.listData && (!viewedSteamId || String(data.steamid) === viewedSteamId)) {
+          return data;
+        }
+        if (fiber.child) stack.push(fiber.child);
+        if (fiber.sibling) stack.push(fiber.sibling);
+      }
+    }
+
+    const rootLoaderData = startFiber && startFiber.memoizedState && startFiber.memoizedState.element &&
+      startFiber.memoizedState.element.props && startFiber.memoizedState.element.props.loaderData;
+    let entries = Array.isArray(rootLoaderData) ? rootLoaderData : null;
+    if (!entries && ssr && Array.isArray(ssr.loaderData)) entries = ssr.loaderData;
+    if (Array.isArray(entries)) {
+      for (let index = entries.length - 1; index >= 0; index--) {
+        const data = normalizeLoaderEntry(entries[index]);
+        if (data && data.listData && ('bOwnProfile' in data || data.steamid)) return data;
+      }
+    }
+    return null;
+  }
+
+  function hydrateLoaderBaselines() {
+    viewLoaderData = findViewLoaderData();
+    const list = viewLoaderData && viewLoaderData.listData;
+    originalRecentGames = list && Array.isArray(list.rgRecentlyPlayedGames)
+      ? list.rgRecentlyPlayedGames
+      : [];
+    originalPerfectMap = list && list.mapPerfectUnownedGames instanceof Map
+      ? list.mapPerfectUnownedGames
+      : new Map();
+    originalFollowedMap = list && list.mapFollowedUnownedGames instanceof Map
+      ? list.mapFollowedUnownedGames
+      : new Map();
+  }
+
+  function refreshViewLoaderData() {
+    const current = findViewLoaderData();
+    if (current) viewLoaderData = current;
+    return viewLoaderData;
+  }
+
+  function restoreStaticSources() {
+    const list = viewLoaderData && viewLoaderData.listData;
+    if (!list) return;
+    list.rgRecentlyPlayedGames = originalRecentGames;
+    list.mapPerfectUnownedGames = originalPerfectMap;
+    list.mapFollowedUnownedGames = originalFollowedMap;
+  }
+
+  function captureTabTotals() {
+    const totals = {};
+    const anchors = document.querySelectorAll('#CommunityTemplate a[href*="tab="]');
+    for (const anchor of anchors) {
+      let tab;
+      try {
+        const raw = new URL(anchor.href, window.location.href).searchParams.get('tab');
+        if (raw === 'all' || raw === 'recent' || raw === 'followed') tab = raw;
+        else if (raw === 'completed' || raw === 'perfect') tab = 'perfect';
+      } catch (_) {
+        continue;
+      }
+      if (!tab || totals[tab] !== undefined) continue;
+      const match = (anchor.textContent || '').match(/[\(（]([^\)）]+)[\)）]/);
+      if (!match) continue;
+      const digits = match[1].replace(/[^\d]/g, '');
+      if (digits) totals[tab] = Number(digits);
+    }
+    tabTotals = totals;
+  }
+
+  function readActiveNativeCount() {
+    const root = document.querySelector('#CommunityTemplate');
+    if (!root) return null;
+    for (const anchor of root.querySelectorAll('a[href*="tab="]')) {
+      let tab;
+      try {
+        const raw = new URL(anchor.href, window.location.href).searchParams.get('tab');
+        if (raw === 'all' || raw === 'recent' || raw === 'followed') tab = raw;
+        else if (raw === 'completed' || raw === 'perfect') tab = 'perfect';
+      } catch (_) {
+        continue;
+      }
+      if (tab !== activeTab) continue;
+      const match = (anchor.textContent || '').match(/[\(（]([^\)）]+)[\)）]/);
+      if (!match) return null;
+      const digits = match[1].replace(/[^\d]/g, '');
+      return digits ? Number(digits) : null;
+    }
+    return null;
+  }
+
+  function getAuxQuery(name) {
+    if (!queryClient) return null;
+    if (name === 'AchievementGroupsProgress' && achievementQueryRef) return achievementQueryRef;
+    if (name === 'FollowedGamesList' && followedQueryRef) return followedQueryRef;
+    // 辅助查询首次出现时只查找一次；React Query 更新状态不会替换 Query 实例。
+    const found = queryClient
+      .getQueryCache()
+      .getAll()
+      .find(
+        (query) =>
+          Array.isArray(query.queryKey) &&
+          query.queryKey[0] === name &&
+          (!viewedSteamId || String(query.queryKey[1]) === viewedSteamId)
+      ) || null;
+    if (found && name === 'AchievementGroupsProgress') achievementQueryRef = found;
+    if (found && name === 'FollowedGamesList') followedQueryRef = found;
+    return found;
+  }
+
+  function getAchievementsMap() {
+    const query = getAuxQuery('AchievementGroupsProgress');
+    const data = query && query.state && query.state.data;
+    return data && typeof data === 'object' ? data : null;
+  }
+
+  function getFollowedIds() {
+    const query = getAuxQuery('FollowedGamesList');
+    const data = query && query.state && query.state.data;
+    return Array.isArray(data) ? data : null;
+  }
+
+  function isCompletedOwned(game, progressMap) {
+    const entry = progressMap && progressMap[game.appid];
+    const groups = entry && entry.groups_completed;
+    return !!(groups && groups.base + groups.dlc > 0);
+  }
+
+  // 返回当前页签在未筛选状态下的真实游戏集合。
+  // recent / perfect / followed 在 Steam 页面里并不等同于 OwnedGames，需要分别还原。
+  function getSourceGamesForTab(tab) {
+    if (tab === 'recent') return originalRecentGames;
+    if (tab === 'perfect') {
+      const progress = getAchievementsMap();
+      const ownedCompleted = progress
+        ? originalVisibleGames.filter((game) => isCompletedOwned(game, progress))
+        : [];
+      return ownedCompleted.concat(Array.from(originalPerfectMap.values()));
+    }
+    if (tab === 'followed') {
+      const followedIds = getFollowedIds();
+      const unowned = Array.from(originalFollowedMap.values());
+      if (!Array.isArray(followedIds)) return unowned;
+      const allowed = new Set(followedIds.map(Number));
+      return originalVisibleGames
+        .filter((game) => allowed.has(Number(game.appid)))
+        .concat(unowned.filter((game) => allowed.has(Number(game.appid))));
+    }
+    return originalVisibleGames;
+  }
+
+  async function waitForTabDependencies(tab, timeoutMs = 15000) {
+    if (tab !== 'perfect' && tab !== 'followed') return true;
+    const started = Date.now();
+    while (!destroyed && Date.now() - started < timeoutMs) {
+      if (tab === 'perfect' && getAchievementsMap()) return true;
+      if (tab === 'followed' && Array.isArray(getFollowedIds())) return true;
+      await sleep(200);
+    }
+    return false;
+  }
+
+  function make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  const PANEL_CSS = `
+    :host { all: initial; display: block; }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    .stf {
+      margin: 12px 0 10px;
+      overflow: hidden;
+      color: #c7d5e0;
+      background: linear-gradient(135deg, #1b2b3e 0%, #17283a 55%, #142334 100%);
+      border: 1px solid rgba(102, 192, 244, .28);
+      border-radius: 6px;
+      box-shadow: 0 5px 20px rgba(0, 0, 0, .28);
+      font: 13px/1.45 "Motiva Sans", "Microsoft YaHei UI", "Microsoft YaHei", Arial, sans-serif;
+      text-align: left;
+      letter-spacing: normal;
+    }
+    .stf-top {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-height: 44px;
+      padding: 9px 15px;
+      background: rgba(0, 0, 0, .16);
+      border-bottom: 1px solid rgba(102, 192, 244, .14);
+    }
+    .stf-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: .2px;
+      white-space: nowrap;
+    }
+    .stf-title svg { color: #66c0f4; flex: none; }
+    .stf-count {
+      margin-left: auto;
+      color: #66c0f4;
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .stf-toggle {
+      margin-left: 2px;
+      padding: 4px 7px;
+      color: #8ba9be;
+      background: transparent;
+      border: 0;
+      border-radius: 3px;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .stf-toggle:hover { color: #ffffff; background: rgba(102, 192, 244, .12); }
+    .stf-toggle:focus-visible, .stf button:focus-visible, .stf input:focus-visible {
+      outline: 2px solid #66c0f4;
+      outline-offset: 1px;
+    }
+    .stf-body { padding: 12px 15px 12px; }
+    .stf-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .stf-modes {
+      display: inline-flex;
+      flex: none;
+      overflow: hidden;
+      background: #10202e;
+      border: 1px solid #2b4961;
+      border-radius: 4px;
+    }
+    .stf-mode {
+      padding: 6px 11px;
+      color: #8eafc4;
+      background: transparent;
+      border: 0;
+      font: inherit;
+      font-size: 12px;
+      line-height: 18px;
+      cursor: pointer;
+    }
+    .stf-mode + .stf-mode { border-left: 1px solid #2b4961; }
+    .stf-mode:hover { color: #ffffff; }
+    .stf-mode[aria-pressed="true"] {
+      color: #ffffff;
+      font-weight: 700;
+      background: linear-gradient(180deg, #259be0 0%, #167bb5 100%);
+    }
+    .stf-search { position: relative; flex: 1 1 160px; min-width: 125px; }
+    .stf-search input {
+      display: block;
+      width: 100%;
+      height: 32px;
+      padding: 5px 27px 5px 10px;
+      color: #dfeaf1;
+      caret-color: #66c0f4;
+      background: #0f1d2a;
+      border: 1px solid #314e66;
+      border-radius: 4px;
+      outline: none;
+      font: inherit;
+      font-size: 12px;
+    }
+    .stf-search input::placeholder { color: #718a9d; opacity: 1; }
+    .stf-search input:focus { border-color: #66c0f4; box-shadow: 0 0 0 1px rgba(102, 192, 244, .25); }
+    .stf-search::after {
+      content: "";
+      position: absolute;
+      top: 9px;
+      right: 10px;
+      width: 9px;
+      height: 9px;
+      border: 1.5px solid #758fa2;
+      border-radius: 50%;
+      pointer-events: none;
+    }
+    .stf-search::before {
+      content: "";
+      position: absolute;
+      top: 19px;
+      right: 8px;
+      width: 6px;
+      height: 1.5px;
+      background: #758fa2;
+      transform: rotate(45deg);
+      pointer-events: none;
+      z-index: 1;
+    }
+    .stf-clear {
+      height: 32px;
+      padding: 0 10px;
+      color: #bfd3e2;
+      background: #183247;
+      border: 1px solid #35556f;
+      border-radius: 4px;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .stf-clear:hover:not(:disabled) { color: #ffffff; border-color: #66c0f4; }
+    .stf-clear:disabled { opacity: .38; cursor: default; }
+    .stf-progress {
+      height: 4px;
+      margin: 2px 0 10px;
+      overflow: hidden;
+      background: #0c1924;
+      border-radius: 2px;
+    }
+    .stf-progress > i {
+      display: block;
+      width: 0;
+      height: 100%;
+      background: linear-gradient(90deg, #1a9fff, #66c0f4);
+      border-radius: inherit;
+      transition: width .2s ease;
+    }
+    .stf-status-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 10px;
+      min-height: 18px;
+      margin-bottom: 8px;
+      color: #8ba6b9;
+      font-size: 12px;
+    }
+    .stf-status { min-width: 0; }
+    .stf-status.warn { color: #e7c57a; }
+    .stf-status.error { color: #ff9292; }
+    .stf-linkbtn {
+      padding: 1px 3px;
+      color: #66c0f4;
+      background: transparent;
+      border: 0;
+      font: inherit;
+      font-size: 12px;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      cursor: pointer;
+    }
+    .stf-linkbtn:hover { color: #ffffff; }
+    .stf-tags {
+      display: flex;
+      flex-wrap: wrap;
+      align-content: flex-start;
+      gap: 6px;
+      max-height: 176px;
+      overflow-y: auto;
+      padding: 2px 6px 3px 2px;
+      scrollbar-width: thin;
+      scrollbar-color: #31536c #10202d;
+    }
+    .stf-tags::-webkit-scrollbar { width: 8px; }
+    .stf-tags::-webkit-scrollbar-track { background: #10202d; border-radius: 4px; }
+    .stf-tags::-webkit-scrollbar-thumb { background: #31536c; border-radius: 4px; }
+    .stf-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 8px;
+      color: #aac4d7;
+      background: #172e42;
+      border: 1px solid #34536b;
+      border-radius: 3px;
+      font: inherit;
+      font-size: 12px;
+      line-height: 17px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: border-color .1s ease, background .1s ease, color .1s ease;
+    }
+    .stf-tag:hover { color: #ffffff; background: #1d3b53; border-color: #66c0f4; }
+    .stf-tag[aria-pressed="true"] {
+      color: #071c2b;
+      font-weight: 700;
+      background: linear-gradient(180deg, #6cc7fa 0%, #3ca8e7 100%);
+      border-color: #8ed6ff;
+      box-shadow: 0 0 10px rgba(26, 159, 255, .18);
+    }
+    .stf-tag .num {
+      color: #7596ad;
+      font-size: 11px;
+      font-weight: 400;
+      font-variant-numeric: tabular-nums;
+    }
+    .stf-tag[aria-pressed="true"] .num { color: #174766; font-weight: 600; }
+    .stf-empty {
+      padding: 16px 8px;
+      color: #7892a5;
+      font-size: 12px;
+      text-align: center;
+    }
+    .stf-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 10px;
+      color: #7692a6;
+      font-size: 12px;
+    }
+    .stf-selection {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .stf-hint { flex: none; color: #59788e; white-space: nowrap; }
+    @media (max-width: 640px) {
+      .stf-top { padding: 9px 11px; }
+      .stf-body { padding: 10px 11px; }
+      .stf-hint { display: none; }
+      .stf-count { font-size: 12px; }
+    }
+  `;
+
+  const TAG_ICON =
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41 11 3.83V3H4v7l9.59 9.59a2 2 0 0 0 2.82 0l4.18-4.18a2 2 0 0 0 0-2.82Z"/><circle cx="7.5" cy="6.5" r="1.4" fill="currentColor" stroke="none"/></svg>';
+
+  function createUI() {
+    host = document.createElement('div');
+    host.id = HOST_ID;
+    shadow = host.attachShadow({ mode: 'open' });
+
+    const style = document.createElement('style');
+    style.textContent = PANEL_CSS;
+    shadow.appendChild(style);
+
+    const panel = make('div', 'stf');
+    panel.innerHTML = `
+      <div class="stf-top">
+        <div class="stf-title">${TAG_ICON}<span>按标签筛选游戏</span></div>
+        <div class="stf-count" id="count" aria-live="polite"></div>
+        <button type="button" class="stf-toggle" id="toggle" aria-expanded="true" title="收起或展开筛选面板">收起</button>
+      </div>
+      <div class="stf-body" id="body">
+        <div class="stf-controls">
+          <div class="stf-modes" role="group" aria-label="多标签匹配方式">
+            <button type="button" class="stf-mode" id="modeAll" aria-pressed="true" title="必须同时拥有全部已选标签">同时包含</button>
+            <button type="button" class="stf-mode" id="modeAny" aria-pressed="false" title="拥有任意一个已选标签即可">任一匹配</button>
+          </div>
+          <div class="stf-search">
+            <input id="tagSearch" type="search" placeholder="搜索标签…" autocomplete="off" spellcheck="false" aria-label="搜索标签">
+          </div>
+          <button type="button" class="stf-clear" id="clear" disabled>清空已选</button>
+        </div>
+        <div class="stf-progress" id="progressWrap" hidden><i id="progressBar"></i></div>
+        <div class="stf-status-row">
+          <span class="stf-status" id="status" role="status" aria-live="polite">正在准备…</span>
+          <button type="button" class="stf-linkbtn" id="retry" hidden>重试失败项</button>
+        </div>
+        <div class="stf-tags" id="tags" role="group" aria-label="Steam 游戏标签"></div>
+        <div class="stf-empty" id="empty" hidden>没有匹配的标签</div>
+        <div class="stf-footer">
+          <span class="stf-selection" id="selection">未选择标签，显示全部游戏</span>
+          <span class="stf-hint">标签按拥有该标签的游戏数排序</span>
+        </div>
+      </div>
+    `;
+    shadow.appendChild(panel);
+
+    ui = {
+      count: shadow.getElementById('count'),
+      toggle: shadow.getElementById('toggle'),
+      body: shadow.getElementById('body'),
+      modeAll: shadow.getElementById('modeAll'),
+      modeAny: shadow.getElementById('modeAny'),
+      search: shadow.getElementById('tagSearch'),
+      clear: shadow.getElementById('clear'),
+      progressWrap: shadow.getElementById('progressWrap'),
+      progressBar: shadow.getElementById('progressBar'),
+      status: shadow.getElementById('status'),
+      retry: shadow.getElementById('retry'),
+      tags: shadow.getElementById('tags'),
+      empty: shadow.getElementById('empty'),
+      selection: shadow.getElementById('selection'),
+    };
+
+    ui.toggle.addEventListener('click', () => {
+      const collapsed = ui.body.hidden;
+      setCollapsed(!collapsed);
+    });
+    ui.modeAll.addEventListener('click', () => setMode('all'));
+    ui.modeAny.addEventListener('click', () => setMode('any'));
+    ui.search.addEventListener('input', applyTagSearch);
+    ui.clear.addEventListener('click', clearSelection);
+    ui.retry.addEventListener('click', () => {
+      loadTags().catch((error) => showLoadError(error));
+    });
+
+    ui.count.textContent = `显示 ${formatNumber(visibleTotal)} / ${formatNumber(visibleTotal)}`;
+    mountUI();
+    observer = new MutationObserver(() => {
+      // 大多数变更来自游戏卡片的虚拟滚动；面板仍在文档中时不做任何调度。
+      if (host && !host.isConnected) scheduleMount();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function scheduleMount() {
+    if (mountScheduled || destroyed) return;
+    mountScheduled = true;
+    const run = () => {
+      mountScheduled = false;
+      if (!destroyed && host && !host.isConnected) mountUI();
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+    else setTimeout(run, 50);
+  }
+
+  function findNativeSearchInput() {
+    const root = document.querySelector('#CommunityTemplate');
+    if (!root) return null;
+    const inputs = root.querySelectorAll('input:not([type])');
+    for (const input of inputs) {
+      if (input.id !== HOST_ID && !input.closest(`#${HOST_ID}`)) return input;
+    }
+    return null;
+  }
+
+  function mountUI() {
+    if (!host) return;
+    const root = document.querySelector('#CommunityTemplate');
+    // 四个游戏页签共有的结构锚点：页签栏下方的 #tabs_baseline。
+    // recent 页没有统计栏和搜索栏，不能再用原生搜索框作为锚点。
+    const tabsBaseline = root && root.querySelector('#tabs_baseline');
+    if (tabsBaseline && tabsBaseline.parentNode) {
+      const container = tabsBaseline.parentNode;
+      if (host.parentNode !== container || host.previousElementSibling !== tabsBaseline) {
+        container.insertBefore(host, tabsBaseline.nextSibling);
+      }
+      return;
+    }
+    const nativeInput = findNativeSearchInput();
+    const toolbar = nativeInput && nativeInput.closest('.Panel');
+    if (toolbar && toolbar.parentNode) {
+      toolbar.parentNode.insertBefore(host, toolbar);
+      return;
+    }
+    // 找不到已知锚点时追加到页面内容末尾，避免跑到页头破坏整体排版。
+    if (root && host.parentNode !== root) root.appendChild(host);
+  }
+
+  function setCollapsed(collapsed) {
+    if (!ui) return;
+    ui.body.hidden = collapsed;
+    ui.toggle.textContent = collapsed ? '展开' : '收起';
+    ui.toggle.setAttribute('aria-expanded', String(!collapsed));
+  }
+
+  function formatNumber(value) {
+    try {
+      return Number(value).toLocaleString('zh-CN');
+    } catch (_) {
+      return String(value);
+    }
+  }
+
+  function setStatus(text, kind) {
+    if (!ui) return;
+    ui.status.textContent = text;
+    ui.status.className = 'stf-status' + (kind ? ' ' + kind : '');
+  }
+
+  function setProgress(done, total) {
+    if (!ui) return;
+    ui.progressWrap.hidden = false;
+    const percent = total > 0 ? Math.max(0, Math.min(100, (done / total) * 100)) : 0;
+    ui.progressBar.style.width = percent.toFixed(1) + '%';
+  }
+
+  function updateCount(matched) {
+    lastMatched = matched;
+    if (!ui) return;
+    ui.count.textContent = `显示 ${formatNumber(matched)} / ${formatNumber(visibleTotal)}`;
+  }
+
+  function clearSelection() {
+    if (!selected.size) return;
+    selected.clear();
+    for (const [id, button] of tagButtons) {
+      button.setAttribute('aria-pressed', 'false');
+    }
+    updateSelectionUI();
+    applyFilter();
+  }
+
+  function setMode(nextMode) {
+    if (nextMode !== 'all' && nextMode !== 'any') return;
+    mode = nextMode;
+    if (!ui) return;
+    ui.modeAll.setAttribute('aria-pressed', String(mode === 'all'));
+    ui.modeAny.setAttribute('aria-pressed', String(mode === 'any'));
+    updateSelectionUI();
+    if (selected.size) applyFilter();
+  }
+
+  function toggleTag(id) {
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+    const button = tagButtons.get(id);
+    if (button) button.setAttribute('aria-pressed', String(selected.has(id)));
+    updateSelectionUI();
+    applyFilter();
+  }
+
+  function tagName(id) {
+    return cache.names[String(id)] || `标签 #${id}`;
+  }
+
+  function updateSelectionUI() {
+    if (!ui) return;
+    ui.clear.disabled = selected.size === 0;
+    if (!selected.size) {
+      ui.selection.textContent = '未选择标签，显示全部游戏';
+      ui.selection.title = '';
+      return;
+    }
+    const names = Array.from(selected)
+      .map(tagName)
+      .sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    const prefix =
+      mode === 'all'
+        ? `已选 ${names.length} 个（全部包含）：`
+        : `已选 ${names.length} 个（任一匹配）：`;
+    ui.selection.textContent = prefix + names.join('、');
+    ui.selection.title = prefix + names.join('、');
+  }
+
+  function applyTagSearch() {
+    if (!ui) return;
+    if (!tagButtons.size) {
+      ui.empty.textContent = '暂无标签数据';
+      ui.empty.hidden = false;
+      return;
+    }
+    const query = ui.search.value.trim().toLowerCase();
+    let shown = 0;
+    for (const button of tagButtons.values()) {
+      const match = !query || button.dataset.search.includes(query);
+      button.hidden = !match;
+      if (match) shown++;
+    }
+    ui.empty.textContent = '没有匹配的标签';
+    ui.empty.hidden = shown !== 0;
+  }
+
+  function rebuildTags() {
+    if (!ui || !queryClient) return;
+    const frequencies = new Map();
+    const seenApps = new Set();
+    for (const game of getSourceGamesForTab(activeTab)) {
+      if (!game) continue;
+      const appid = Number(game.appid);
+      if (!Number.isFinite(appid) || seenApps.has(appid)) continue;
+      seenApps.add(appid);
+      const tagIds = cache.apps[String(appid)];
+      if (!Array.isArray(tagIds)) continue;
+      const unique = new Set(tagIds);
+      for (const id of unique) {
+        frequencies.set(id, (frequencies.get(id) || 0) + 1);
+      }
+    }
+
+    tagStats = Array.from(frequencies, ([id, count]) => ({
+      id,
+      count,
+      name: tagName(id),
+    })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN') || a.id - b.id);
+
+    tagButtons = new Map();
+    const fragment = document.createDocumentFragment();
+    for (const stat of tagStats) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'stf-tag';
+      button.dataset.tagId = String(stat.id);
+      button.dataset.search = stat.name.toLowerCase();
+      button.setAttribute('aria-pressed', String(selected.has(stat.id)));
+      button.title = `拥有「${stat.name}」标签的游戏：${formatNumber(stat.count)} 个`;
+      const label = make('span', 'name', stat.name);
+      const count = make('span', 'num', formatNumber(stat.count));
+      button.append(label, count);
+      button.addEventListener('click', () => toggleTag(stat.id));
+      fragment.appendChild(button);
+      tagButtons.set(stat.id, button);
+    }
+    ui.tags.replaceChildren(fragment);
+    if (!tagStats.length) {
+      ui.empty.textContent = '暂无标签数据';
+      ui.empty.hidden = false;
+    } else {
+      ui.empty.textContent = '没有匹配的标签';
+      applyTagSearch();
+    }
+    updateSelectionUI();
+  }
+
+  function matchesSelected(game, selectedIds) {
+    if (!game) return false;
+    const tagIds = cache.apps[String(game.appid)];
+    if (!Array.isArray(tagIds)) return false;
+    if (mode === 'all') return selectedIds.every((id) => tagIds.includes(id));
+    return selectedIds.some((id) => tagIds.includes(id));
+  }
+
+  function applyFilter() {
+    if (!queryClient || !queryKey || destroyed) return;
+
+    // 每次先恢复 Steam 页面的初始数据，再按当前页签写入筛选结果。
+    // OwnedGames 同时是 perfect / followed 页签的数据来源，因此非 all 页也会同步更新它，
+    // 借此触发 React 重新渲染，并让页签上的原生数量与筛选结果保持一致。
+    restoreStaticSources();
+    const filterActive = selected.size > 0;
+    const selectedIds = Array.from(selected);
+    const matches = (game) => matchesSelected(game, selectedIds);
+    let nextOwned = originalGames;
+    let matched = visibleTotal;
+
+    try {
+      if (activeTab === 'all') {
+        if (filterActive) {
+          nextOwned = originalVisibleGames.filter(matches);
+          matched = nextOwned.length;
+        }
+      } else if (activeTab === 'recent') {
+        let nextRecent = originalRecentGames;
+        if (filterActive) {
+          nextRecent = originalRecentGames.filter(matches);
+          nextOwned = originalVisibleGames.filter(matches);
+          matched = nextRecent.length;
+        }
+        if (viewLoaderData && viewLoaderData.listData) {
+          viewLoaderData.listData.rgRecentlyPlayedGames = nextRecent;
+        }
+      } else if (activeTab === 'perfect') {
+        if (filterActive) {
+          const nextMap = new Map();
+          for (const [key, game] of originalPerfectMap) {
+            if (matches(game)) nextMap.set(key, game);
+          }
+          const progress = getAchievementsMap();
+          nextOwned = originalVisibleGames.filter(matches);
+          matched =
+            (progress ? nextOwned.filter((game) => isCompletedOwned(game, progress)).length : 0) +
+            nextMap.size;
+          if (viewLoaderData && viewLoaderData.listData) {
+            viewLoaderData.listData.mapPerfectUnownedGames = nextMap;
+          }
+        }
+      } else if (activeTab === 'followed') {
+        if (filterActive) {
+          const followedIds = getFollowedIds();
+          const nextMap = new Map();
+          nextOwned = originalVisibleGames.filter(matches);
+          if (Array.isArray(followedIds)) {
+            const allowed = new Set(followedIds.map(Number));
+            for (const [key, game] of originalFollowedMap) {
+              const appid = Number(game && game.appid !== undefined ? game.appid : key);
+              if (allowed.has(appid) && matches(game)) nextMap.set(key, game);
+            }
+            matched =
+              nextOwned.filter((game) => allowed.has(Number(game.appid))).length + nextMap.size;
+          } else {
+            // 辅助查询尚未返回时的保守回退，查询完成后会自动重新计算。
+            for (const [key, game] of originalFollowedMap) {
+              if (matches(game)) nextMap.set(key, game);
+            }
+            matched = nextOwned.length + nextMap.size;
+          }
+          if (viewLoaderData && viewLoaderData.listData) {
+            viewLoaderData.listData.mapFollowedUnownedGames = nextMap;
+          }
+        }
+      }
+
+      lastApplied = nextOwned;
+      filterApplied = filterActive;
+      selfAppliedArrays.add(nextOwned);
+      // 观察者重渲染时可能重置查询选项；每次写入前再次关闭结构共享，
+      // 确保 recent/perfect/followed 改动了页面初始数据时，即使 OwnedGames 内容等价也会触发重渲染。
+      const liveQuery = ownedQuery;
+      if (liveQuery && typeof liveQuery.setOptions === 'function') {
+        liveQuery.setOptions({ structuralSharing: false });
+      }
+      queryClient.setQueryData(queryKey, nextOwned);
+    } catch (error) {
+      console.error('[Steam 标签筛选] 更新页面游戏列表失败', error);
+      setStatus('更新游戏列表失败，请刷新页面后重试', 'error');
+      return;
+    }
+    // 原生提交可能比这里的写入晚一拍；只在这个短窗口内做轻量核对。
+    verifyUntil = Math.max(verifyUntil, Date.now() + 2500);
+    updateCount(matched);
+  }
+
+  function watchRefetch() {
+    if (!queryClient || !queryKey || queryUnsubscribe) return;
+    queryUnsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (destroyed || !event || !event.query) return;
+      const query = event.query;
+      const key = query.queryKey;
+      if (query === ownedQuery) {
+        const incoming = query.state && query.state.data;
+        if (!Array.isArray(incoming) || incoming === lastApplied) return;
+        // 忽略自身写入（或 React Query 对其做结构共享后的副本）；
+        // 只有页面重新拉取的完整列表才更新基准数据。
+        if (selfAppliedArrays.has(incoming) || incoming.length <= ownedVisibleTotal) return;
+        // 页面重新拉取了完整列表：更新基准数据，再重新套用当前页签与筛选。
+        originalGames = incoming;
+        originalVisibleGames = incoming.filter((game) => game && game.img_icon_url);
+        ownedVisibleTotal = originalVisibleGames.length;
+        tabTotals.all = ownedVisibleTotal;
+        scheduleRefreshView();
+        return;
+      }
+      if (query === achievementQueryRef && activeTab === 'perfect') scheduleRefreshView();
+      if (query === followedQueryRef && activeTab === 'followed') scheduleRefreshView();
+    });
+  }
+
+  function scheduleRefreshView() {
+    if (refreshScheduled || destroyed) return;
+    refreshScheduled = true;
+    setTimeout(() => {
+      refreshScheduled = false;
+      if (destroyed || !ui) return;
+      refreshViewLoaderData();
+      visibleTotal = tabTotals[activeTab] !== undefined
+        ? tabTotals[activeTab]
+        : getSourceGamesForTab(activeTab).length;
+      rebuildTags();
+      updateSelectionUI();
+      applyFilter();
+    }, 0);
+  }
+
+  function uniqueAppIds(games) {
+    const ids = new Set();
+    for (const game of games) {
+      const appid = Number(game && game.appid);
+      if (Number.isInteger(appid)) ids.add(appid);
+    }
+    return Array.from(ids);
+  }
+
+  function chunk(array, size) {
+    const chunks = [];
+    for (let index = 0; index < array.length; index += size) {
+      chunks.push(array.slice(index, index + size));
+    }
+    return chunks;
+  }
+
+  async function fetchJsonWithRetry(url, attempts = 4) {
+    let lastError;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (destroyed) throw new Error('脚本已停止');
+      try {
+        const response = await fetch(url, {
+          method: 'GET',
+          credentials: 'omit',
+          headers: { Accept: 'application/json' },
+          signal: abortController.signal,
+        });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const data = await response.json();
+        if (!data || !data.response) throw new Error('响应缺少 response 字段');
+        return data.response;
+      } catch (error) {
+        lastError = error;
+        if (destroyed || (error && error.name === 'AbortError')) throw error;
+        if (attempt < attempts - 1) await sleep(500 * Math.pow(2, attempt));
+      }
+    }
+    throw lastError || new Error('请求失败');
+  }
+
+  async function fetchTagBatch(appIds) {
+    const payload = {
+      ids: appIds.map((appid) => ({ appid })),
+      context: { language: locale, country_code: countryCode },
+      data_request: { include_tag_count: 20 },
+    };
+    const url = BROWSE_API + '?input_json=' + encodeURIComponent(JSON.stringify(payload));
+    const response = await fetchJsonWithRetry(url);
+    if (!Array.isArray(response.store_items)) throw new Error('商店接口返回格式异常');
+    return response.store_items;
+  }
+
+  async function fetchTagNames(tagIds) {
+    const payload = { language: locale, tagids: tagIds };
+    const url = TAG_NAME_API + '?input_json=' + encodeURIComponent(JSON.stringify(payload));
+    const response = await fetchJsonWithRetry(url);
+    return Array.isArray(response.tags) ? response.tags : [];
+  }
+
+  function updateFinalStatus() {
+    if (!ui) return;
+    let tagged = 0;
+    const seenApps = new Set();
+    for (const game of getSourceGamesForTab(activeTab)) {
+      const appid = Number(game && game.appid);
+      if (!Number.isFinite(appid) || seenApps.has(appid)) continue;
+      seenApps.add(appid);
+      if (Array.isArray(cache.apps[String(appid)])) tagged++;
+    }
+    const untagged = Math.max(0, visibleTotal - tagged);
+    let text = `已加载 ${formatNumber(visibleTotal)} 个游戏：${formatNumber(tagged)} 个有标签，${formatNumber(untagged)} 个暂无标签`;
+    if (failedIds.length) {
+      text += `；${formatNumber(failedIds.length)} 个获取失败`;
+    } else if (failedNameCount) {
+      text += `；${formatNumber(failedNameCount)} 个标签名暂未解析`;
+    }
+    if (cacheWriteFailed) text += '（本次不写入本地缓存）';
+    setStatus(text, failedIds.length || failedNameCount ? 'warn' : '');
+    ui.retry.hidden = failedIds.length === 0 && failedNameCount === 0;
+    ui.retry.disabled = isLoadingTags;
+  }
+
+  async function loadTagsPass() {
+    failedIds = [];
+    failedNameCount = 0;
+    let changed = false;
+    const tabAtStart = activeTab;
+    const appIds = uniqueAppIds(getSourceGamesForTab(activeTab));
+    const missing = appIds.filter(
+      (id) => !Object.prototype.hasOwnProperty.call(cache.apps, String(id))
+    );
+    if (ui) {
+      ui.retry.hidden = true;
+      ui.retry.disabled = true;
+      setStatus('正在读取标签缓存…');
+    }
+
+    if (missing.length) {
+      const batches = chunk(missing, BATCH_SIZE);
+      let completed = appIds.length - missing.length;
+      setProgress(completed, appIds.length);
+      setStatus(`正在获取游戏标签：${formatNumber(completed)} / ${formatNumber(appIds.length)}`);
+
+      for (let start = 0; start < batches.length; start += CONCURRENCY) {
+        if (destroyed) return;
+        const current = batches.slice(start, start + CONCURRENCY);
+        const results = await Promise.all(
+          current.map(async (batch) => {
+            try {
+              return { batch, items: await fetchTagBatch(batch) };
+            } catch (error) {
+              return { batch, error };
+            }
+          })
+        );
+
+        for (const result of results) {
+          if (result.error) {
+            if (result.error && result.error.name === 'AbortError') return;
+            failedIds.push(...result.batch);
+            console.warn('[Steam 标签筛选] 一批标签获取失败，可点击重试。', result.error);
+          } else {
+            const byId = new Map();
+            for (const item of result.items) {
+              if (!item) continue;
+              const id = Number(item.appid !== undefined ? item.appid : item.id);
+              if (Number.isFinite(id)) byId.set(id, item);
+            }
+            for (const id of result.batch) {
+              const item = byId.get(id);
+              const tags = item && item.success !== 0 && Array.isArray(item.tags) ? item.tags : [];
+              const ids = [];
+              for (const tag of tags) {
+                const tagId = Number(tag && tag.tagid);
+                if (Number.isFinite(tagId) && !ids.includes(tagId)) ids.push(tagId);
+              }
+              // null 表示已向 Steam 查询过，但该条目没有可用的公开标签。
+              cache.apps[String(id)] = ids.length ? ids : null;
+            }
+            changed = true;
+          }
+          completed += result.batch.length;
+        }
+
+        if (activeTab === tabAtStart && ui) {
+          setProgress(completed, appIds.length);
+          setStatus(`正在获取游戏标签：${formatNumber(completed)} / ${formatNumber(appIds.length)}`);
+        }
+        saveCache();
+      }
+    }
+
+    if (destroyed) return;
+    const allTagIds = new Set();
+    for (const appId of appIds) {
+      const value = cache.apps[String(appId)];
+      if (Array.isArray(value)) value.forEach((id) => allTagIds.add(id));
+    }
+    const missingNames = Array.from(allTagIds).filter(
+      (id) => !cache.names[String(id)]
+    );
+    if (missingNames.length) {
+      if (activeTab === tabAtStart) {
+        setProgress(1, 1);
+        setStatus('正在解析标签名称…');
+      }
+      for (const ids of chunk(missingNames, BATCH_SIZE)) {
+        if (destroyed) return;
+        try {
+          const names = await fetchTagNames(ids);
+          for (const tag of names) {
+            const id = Number(tag && tag.tagid);
+            const name = tag && (tag.name || tag.english_name);
+            if (Number.isFinite(id) && name && !cache.names[String(id)]) {
+              cache.names[String(id)] = String(name);
+              changed = true;
+            }
+          }
+        } catch (error) {
+          if (error && error.name === 'AbortError') return;
+          console.warn('[Steam 标签筛选] 标签名称获取失败，可点击重试。', error);
+        }
+      }
+      failedNameCount = missingNames.filter((id) => !cache.names[String(id)]).length;
+      if (changed) saveCache();
+    }
+
+    if (destroyed) return;
+    if (changed) needsViewRefresh = true;
+    if (activeTab !== tabAtStart) {
+      pendingTagLoad = true;
+      return;
+    }
+    if (needsViewRefresh) {
+      needsViewRefresh = false;
+      rebuildTags();
+      applyFilter();
+    }
+    updateFinalStatus();
+    if (ui) ui.progressWrap.hidden = true;
+  }
+
+  async function loadTags() {
+    if (loadingPromise) {
+      pendingTagLoad = true;
+      return loadingPromise;
+    }
+    if (!queryClient) return undefined;
+
+    isLoadingTags = true;
+    if (ui) {
+      ui.retry.hidden = true;
+      ui.retry.disabled = true;
+    }
+    loadingPromise = (async () => {
+      try {
+        do {
+          pendingTagLoad = false;
+          await loadTagsPass();
+        } while (pendingTagLoad && !destroyed);
+      } catch (error) {
+        if (!destroyed && (!error || error.name !== 'AbortError')) {
+          console.error('[Steam 标签筛选] 加载标签失败', error);
+          showLoadError(error);
+        }
+      } finally {
+        isLoadingTags = false;
+        loadingPromise = null;
+        if (ui) ui.retry.disabled = false;
+      }
+    })();
+    return loadingPromise;
+  }
+
+  function showLoadError(error) {
+    if (!ui) return;
+    const message = error && error.message ? error.message : String(error || '未知错误');
+    setStatus(`加载标签时出错：${message}。可点击「重试失败项」。`, 'error');
+    ui.progressWrap.hidden = true;
+    ui.retry.hidden = false;
+    ui.retry.disabled = false;
+  }
+
+  async function activateTab(nextTab) {
+    if (destroyed) return;
+    activeTab = nextTab;
+    tabSettlingUntil = Date.now() + 1500;
+    lastReconcileAttempt = 0;
+    const readyBeforeWait =
+      nextTab === 'all' ||
+      nextTab === 'recent' ||
+      (nextTab === 'perfect' ? !!getAchievementsMap() : Array.isArray(getFollowedIds()));
+    if (!readyBeforeWait) {
+      if (ui) {
+        ui.progressWrap.hidden = true;
+        setStatus('正在准备当前页签的数据…');
+      }
+      await waitForTabDependencies(nextTab, 12000);
+      if (destroyed || activeTab !== nextTab) return;
+      tabSettlingUntil = Date.now() + 800;
+    }
+    // 只在页签切换时重新定位 Provider；普通标签点击不再反复遍历 React 树。
+    refreshViewLoaderData();
+    restoreStaticSources();
+    if (tabTotals[nextTab] === undefined) tabTotals[nextTab] = getSourceGamesForTab(nextTab).length;
+    visibleTotal = tabTotals[nextTab];
+    rebuildTags();
+    updateSelectionUI();
+    applyFilter();
+    updateFinalStatus();
+    await loadTags();
+  }
+
+  function reconcileActiveView() {
+    const now = Date.now();
+    if (!ui || !queryClient || now < tabSettlingUntil || now > verifyUntil) return;
+    if (isLoadingTags && !selected.size) return;
+    const displayed = readActiveNativeCount();
+    if (displayed === null || displayed === lastMatched) return;
+    if (now - lastReconcileAttempt < 800) return;
+    lastReconcileAttempt = now;
+    // 只有原生计数确实没跟上时才扫描并重新绑定 Provider，不再空闲定时扫描。
+    refreshViewLoaderData();
+    scheduleRefreshView();
+  }
+
+  function checkRouteChange() {
+    if (destroyed) return;
+    const href = window.location.pathname + window.location.search;
+    if (href !== lastRouteHref) {
+      lastRouteHref = href;
+      lastReconcileAttempt = 0;
+      const nextTab = readTabFromLocation();
+      if (nextTab !== activeTab) {
+        activateTab(nextTab).catch((error) => {
+          if (!destroyed) console.error('[Steam 标签筛选] 切换页签失败', error);
+        });
+      } else {
+        // sort=playtime/name/achievements 等只改变排序；验证短窗口内原生计数仍然一致。
+        refreshViewLoaderData();
+        verifyUntil = Math.max(verifyUntil, Date.now() + 3000);
+        if (filterApplied || activeTab !== 'all') scheduleRefreshView();
+        scheduleMount();
+      }
+    } else if (Date.now() < verifyUntil) {
+      reconcileActiveView();
+    }
+  }
+
+  function cleanup() {
+    if (destroyed) return;
+    destroyed = true;
+    if (routeTimer) clearInterval(routeTimer);
+    window.removeEventListener('popstate', checkRouteChange);
+    if (navigationEventsAttached) {
+      try {
+        window.navigation.removeEventListener('currententrychange', checkRouteChange);
+      } catch (_) {
+        // 忽略。
+      }
+    }
+    if (observer) {
+      try {
+        observer.disconnect();
+      } catch (_) {
+        // 忽略。
+      }
+    }
+    try {
+      abortController.abort();
+    } catch (_) {
+      // 忽略。
+    }
+    try {
+      if (typeof queryUnsubscribe === 'function') queryUnsubscribe();
+    } catch (_) {
+      // 忽略。
+    }
+    try {
+      restoreStaticSources();
+      if (
+        queryClient &&
+        queryKey &&
+        filterApplied
+      ) {
+        queryClient.setQueryData(queryKey, originalGames);
+      }
+    } catch (_) {
+      // 忽略。
+    }
+    if (host) host.remove();
+    if (window.__steamTagFilterCleanup === cleanup) delete window.__steamTagFilterCleanup;
+  }
+
+  window.__steamTagFilterCleanup = cleanup;
+
+  (async function start() {
+    const found = await waitForOwnedGames();
+    if (destroyed) return;
+    if (!found) {
+      console.warn('[Steam 标签筛选] 未能定位 Steam 游戏列表，页面结构可能已变化。');
+      return;
+    }
+    activeTab = readTabFromLocation();
+    hydrateLoaderBaselines();
+    restoreStaticSources();
+    await waitForTabDependencies(activeTab, 20000);
+    if (destroyed) return;
+    captureTabTotals();
+    if (tabTotals[activeTab] === undefined) tabTotals[activeTab] = getSourceGamesForTab(activeTab).length;
+    visibleTotal = tabTotals[activeTab];
+    createUI();
+    rebuildTags();
+    updateSelectionUI();
+    applyFilter();
+    updateFinalStatus();
+    watchRefetch();
+    lastRouteHref = window.location.pathname + window.location.search;
+    routeTimer = setInterval(checkRouteChange, 600);
+    window.addEventListener('popstate', checkRouteChange);
+    if (window.navigation && typeof window.navigation.addEventListener === 'function') {
+      window.navigation.addEventListener('currententrychange', checkRouteChange);
+      navigationEventsAttached = true;
+    }
+    await loadTags();
+  })().catch((error) => {
+    if (destroyed) return;
+    console.error('[Steam 标签筛选] 初始化失败', error);
+    if (ui) showLoadError(error);
+  });
+})();
