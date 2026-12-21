@@ -22,9 +22,6 @@
 // @grant        unsafeWindow
 // ==/UserScript==
 
-// 作者：Jerre Jiang（GitHub: @datou1996）
-// 制作：DeepSeek Harness AI 助手
-
 (function () {
   'use strict';
 
