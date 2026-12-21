@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.5
+// @version      1.3.0-beta.6
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -1291,8 +1291,8 @@
       }
       return null;
     };
-    const findQuery = (client, preferredHash) => {
-      const matches = client
+    const findQueries = (client) => {
+      return client
         .getQueryCache()
         .getAll()
         .filter(
@@ -1303,24 +1303,21 @@
             query.state.data &&
             Array.isArray(query.state.data.items)
         );
-      if (preferredHash) {
-        const exact = matches.find((query) => query.queryHash === preferredHash);
-        if (exact) return exact;
-      }
-      return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
     };
     window[key] = {
-      write(json, preferredHash) {
+      write(json) {
         try {
           const client = findClient();
-          const query = client && findQuery(client, preferredHash);
-          if (!client || !query) return JSON.stringify({ ok: false, error: '未找到活跃的愿望单查询' });
+          const queries = client ? findQueries(client) : [];
+          if (!client || !queries.length) return JSON.stringify({ ok: false, error: '未找到活跃的愿望单查询' });
           const data = JSON.parse(json);
           if (!data || !Array.isArray(data.items)) return JSON.stringify({ ok: false, error: '筛选数据格式无效' });
-          if (typeof query.setOptions === 'function') query.setOptions({ structuralSharing: false });
-          client.setQueryData(query.queryKey, data);
-          const current = query.state.data;
-          return JSON.stringify({ ok: true, length: current && Array.isArray(current.items) ? current.items.length : -1 });
+          // 页面可能为不同排序/视图保留多个同名缓存项，全部写入本次视图，避免命中非当前列表的那一份。
+          for (const query of queries) {
+            if (typeof query.setOptions === 'function') query.setOptions({ structuralSharing: false });
+            client.setQueryData(query.queryKey, data);
+          }
+          return JSON.stringify({ ok: true, length: data.items.length, updated: queries.length });
         } catch (error) {
           return JSON.stringify({ ok: false, error: String((error && error.message) || error) });
         }
@@ -1347,8 +1344,7 @@
   function writeWishlistView(data) {
     const bridge = pageWindow[WISHLIST_BRIDGE_KEY];
     if (!bridge || typeof bridge.write !== 'function') return false;
-    const preferredHash = wishlistQueryRef && wishlistQueryRef.queryHash;
-    const result = JSON.parse(bridge.write(JSON.stringify(data), preferredHash || ''));
+    const result = JSON.parse(bridge.write(JSON.stringify(data)));
     if (!result.ok) throw new Error(result.error || '愿望单页面写入失败');
     return true;
   }
