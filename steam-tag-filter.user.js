@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.2.1
+// @version      1.2.2
 // @description  在任意用户的 Steam 游戏列表页按社区标签筛选，支持所有游戏、最近玩过、已完成、已关注，多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
+// @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
 // @contributor  DeepSeek Harness AI Assistant
 // @copyright    2026 Jerre Jiang
@@ -15,7 +16,8 @@
 // @match        https://steamcommunity.com/profiles/*/games*
 // @match        https://steamcommunity.com/my/games*
 // @run-at       document-idle
-// @grant        none
+// @grant        GM_registerMenuCommand
+// @grant        unsafeWindow
 // ==/UserScript==
 
 // 作者：Jerre Jiang（GitHub: @datou1996）
@@ -24,6 +26,8 @@
 (function () {
   'use strict';
 
+  // 使用 GM_registerMenuCommand 后脚本进入沙箱；页面全局对象显式从 unsafeWindow 读取。
+  const pageWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   const API_ROOT = 'https://api.steampowered.com';
   const BROWSE_API = API_ROOT + '/IStoreBrowseService/GetItems/v1/';
   const TAG_NAME_API = API_ROOT + '/IStoreService/GetLocalizedNameForTags/v1/';
@@ -33,9 +37,9 @@
   const HOST_ID = 'steam-tag-filter-host';
 
   // 热重载 / 重复注入时，先恢复旧实例改过的页面数据。
-  if (typeof window.__steamTagFilterCleanup === 'function') {
+  if (typeof pageWindow.__steamTagFilterCleanup === 'function') {
     try {
-      window.__steamTagFilterCleanup();
+      pageWindow.__steamTagFilterCleanup();
     } catch (_) {
       // 忽略旧实例清理错误。
     }
@@ -98,7 +102,7 @@
 
   function pickLocale() {
     try {
-      const fromSteam = window.Config && window.Config.LANGUAGE;
+      const fromSteam = pageWindow.Config && pageWindow.Config.LANGUAGE;
       if (typeof fromSteam === 'string' && /^[a-z0-9_]+$/i.test(fromSteam)) {
         return fromSteam;
       }
@@ -110,7 +114,7 @@
 
   function pickCountryCode() {
     try {
-      const code = window.UserConfig && window.UserConfig.country_code;
+      const code = pageWindow.UserConfig && pageWindow.UserConfig.country_code;
       if (typeof code === 'string' && /^[A-Za-z]{2}$/.test(code)) {
         return code.toUpperCase();
       }
@@ -132,7 +136,7 @@
 
   function loadCache() {
     try {
-      const raw = window.localStorage.getItem(cacheKey);
+      const raw = pageWindow.localStorage.getItem(cacheKey);
       if (!raw) return emptyCache();
       const parsed = JSON.parse(raw);
       const valid =
@@ -155,7 +159,7 @@
     if (destroyed) return;
     try {
       cache.savedAt = Date.now();
-      window.localStorage.setItem(cacheKey, JSON.stringify(cache));
+      pageWindow.localStorage.setItem(cacheKey, JSON.stringify(cache));
       cacheWriteFailed = false;
     } catch (error) {
       if (!cacheWriteFailed) {
@@ -178,7 +182,7 @@
   // Steam 没有把游戏数组暴露在全局变量里，QueryClient 保存在 React 上下文中。
   // 这里只读取它的公开方法（getQueryCache / setQueryData），不依赖混淆后的类名。
   function findQueryClient() {
-    const ssr = window.SSR;
+    const ssr = pageWindow.SSR;
     const root = ssr && ssr.reactRoot && (ssr.reactRoot._internalRoot || ssr.reactRoot);
     const start = root && (root.current || root);
     if (!start) return null;
@@ -232,7 +236,7 @@
   // 从当前页面的路由数据中识别正在查看的 SteamID64。
   // loaderData[0] 可能属于登录账号自身，因此优先读取带 bOwnProfile / listData 的页面数据。
   function detectViewedSteamId() {
-    const loaderData = window.SSR && window.SSR.loaderData;
+    const loaderData = pageWindow.SSR && pageWindow.SSR.loaderData;
     if (Array.isArray(loaderData)) {
       for (let index = loaderData.length - 1; index >= 0; index--) {
         let data = loaderData[index];
@@ -253,7 +257,7 @@
         }
       }
     }
-    const fromPath = window.location.pathname.match(/^\/profiles\/(\d{17})\/games(?:\/|$)/);
+    const fromPath = pageWindow.location.pathname.match(/^\/profiles\/(\d{17})\/games(?:\/|$)/);
     return fromPath ? fromPath[1] : null;
   }
 
@@ -305,7 +309,7 @@
   }
 
   function readTabFromLocation() {
-    const raw = new URLSearchParams(window.location.search).get('tab');
+    const raw = new URLSearchParams(pageWindow.location.search).get('tab');
     if (raw === 'all') return 'all';
     if (raw === 'completed' || raw === 'perfect') return 'perfect';
     if (raw === 'followed') return 'followed';
@@ -326,7 +330,7 @@
   }
 
   function findViewLoaderData() {
-    const ssr = window.SSR;
+    const ssr = pageWindow.SSR;
     const reactRoot = ssr && ssr.reactRoot && (ssr.reactRoot._internalRoot || ssr.reactRoot);
     const startFiber = reactRoot && (reactRoot.current || reactRoot);
 
@@ -397,7 +401,7 @@
     for (const anchor of anchors) {
       let tab;
       try {
-        const raw = new URL(anchor.href, window.location.href).searchParams.get('tab');
+        const raw = new URL(anchor.href, pageWindow.location.href).searchParams.get('tab');
         if (raw === 'all' || raw === 'recent' || raw === 'followed') tab = raw;
         else if (raw === 'completed' || raw === 'perfect') tab = 'perfect';
       } catch (_) {
@@ -418,7 +422,7 @@
     for (const anchor of root.querySelectorAll('a[href*="tab="]')) {
       let tab;
       try {
-        const raw = new URL(anchor.href, window.location.href).searchParams.get('tab');
+        const raw = new URL(anchor.href, pageWindow.location.href).searchParams.get('tab');
         if (raw === 'all' || raw === 'recent' || raw === 'followed') tab = raw;
         else if (raw === 'completed' || raw === 'perfect') tab = 'perfect';
       } catch (_) {
@@ -1486,7 +1490,7 @@
 
   function checkRouteChange() {
     if (destroyed) return;
-    const href = window.location.pathname + window.location.search;
+    const href = pageWindow.location.pathname + pageWindow.location.search;
     if (href !== lastRouteHref) {
       lastRouteHref = href;
       lastReconcileAttempt = 0;
@@ -1514,7 +1518,7 @@
     window.removeEventListener('popstate', checkRouteChange);
     if (navigationEventsAttached) {
       try {
-        window.navigation.removeEventListener('currententrychange', checkRouteChange);
+        pageWindow.navigation.removeEventListener('currententrychange', checkRouteChange);
       } catch (_) {
         // 忽略。
       }
@@ -1549,10 +1553,43 @@
       // 忽略。
     }
     if (host) host.remove();
-    if (window.__steamTagFilterCleanup === cleanup) delete window.__steamTagFilterCleanup;
+    if (pageWindow.__steamTagFilterCleanup === cleanup) delete pageWindow.__steamTagFilterCleanup;
   }
 
-  window.__steamTagFilterCleanup = cleanup;
+  function clearTagCacheAndReload() {
+    try {
+      // 先停止正在进行的标签请求、恢复原生列表并移除面板，避免旧实例把内存缓存重新写回。
+      cleanup();
+      abortController.abort();
+    } catch (_) {
+      // 即使清理页面状态失败，也继续清除已保存的标签缓存。
+    }
+    try {
+      const storage = pageWindow.localStorage;
+      const keys = [];
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index);
+        if (key && key.startsWith('steam-tag-filter:')) keys.push(key);
+      }
+      for (const key of keys) storage.removeItem(key);
+      cache = emptyCache();
+      console.info(`[Steam 标签筛选] 已清除 ${keys.length} 项本地标签缓存，正在重新加载页面。`);
+    } catch (error) {
+      console.error('[Steam 标签筛选] 清除本地标签缓存失败', error);
+      return;
+    }
+    // 重新加载后会从 Steam 取得当前游戏库，并按当前页签重新获取尚未缓存的标签。
+    pageWindow.location.reload();
+  }
+
+  pageWindow.__steamTagFilterCleanup = cleanup;
+  if (typeof GM_registerMenuCommand === 'function') {
+    try {
+      GM_registerMenuCommand('清除标签缓存并重新加载', clearTagCacheAndReload);
+    } catch (error) {
+      console.warn('[Steam 标签筛选] 注册清除缓存菜单失败', error);
+    }
+  }
 
   (async function start() {
     const found = await waitForOwnedGames();
@@ -1575,11 +1612,11 @@
     applyFilter();
     updateFinalStatus();
     watchRefetch();
-    lastRouteHref = window.location.pathname + window.location.search;
+    lastRouteHref = pageWindow.location.pathname + pageWindow.location.search;
     routeTimer = setInterval(checkRouteChange, 600);
     window.addEventListener('popstate', checkRouteChange);
-    if (window.navigation && typeof window.navigation.addEventListener === 'function') {
-      window.navigation.addEventListener('currententrychange', checkRouteChange);
+    if (pageWindow.navigation && typeof pageWindow.navigation.addEventListener === 'function') {
+      pageWindow.navigation.addEventListener('currententrychange', checkRouteChange);
       navigationEventsAttached = true;
     }
     await loadTags();
