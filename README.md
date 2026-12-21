@@ -1,8 +1,14 @@
 # Steam 游戏库标签筛选
 
 [![一键安装 Steam 游戏库标签筛选](install-button.svg)](https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js)
+[![一键安装 Steam 游戏库标签筛选 Beta 版](install-button-beta.svg)](https://raw.githubusercontent.com/datou1996/steam-tag-filter/beta/steam-tag-filter.user.js)
 
-> **一键安装：** 先安装浏览器扩展 [Tampermonkey](https://www.tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/)，再点击上面的蓝色按钮，并在安装确认页点击「安装」。脚本配置了 `@downloadURL` 和 `@updateURL`，后续会从本仓库检查更新。
+> **一键安装：** 先安装浏览器扩展 [Tampermonkey](https://www.tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/)，再点击上面的按钮，并在安装确认页点击「安装」。
+>
+> - **蓝色按钮：稳定版 v1.2.3**，支持 Steam 社区游戏列表的四个页签，从 `main` 分支更新。
+> - **橙色按钮：Beta 版 v1.3.0-beta.1**，在稳定版功能之外新增商店愿望单标签筛选，从独立的 `beta` 分支更新。
+>
+> 稳定版用户不会自动升级到 Beta。Beta 使用同名脚本，安装后会更新／替换 Tampermonkey 中已有的稳定版；要回退稳定版，请先移除 Beta 脚本，再点击蓝色按钮重新安装。[查看 Beta 分支的详细说明与愿望单用法](https://github.com/datou1996/steam-tag-filter/tree/beta)。
 
 一个面向 Steam 社区游戏列表页面的通用用户脚本。页面能正常显示游戏列表时，脚本会识别当前页面所属的用户与正在查看的页签，在页签栏下方显示筛选面板，并用 Steam 商店的社区标签筛选当前页签的原生列表。
 
