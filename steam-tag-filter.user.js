@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.11
+// @version      1.3.0-beta.12
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -1356,7 +1356,7 @@
       return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
     };
     window[key] = {
-      version: 11,
+      version: 12,
       snapshot() {
         try {
           const client = findClient();
@@ -2000,10 +2000,24 @@
     wishlistQueryRef = found.query;
     let initialData = found.query.state.data;
     if (bridge && typeof bridge.snapshot === 'function') {
-      for (let attempt = 0; attempt < 24 && !destroyed; attempt++) {
+      for (let attempt = 0; attempt < 50 && !destroyed; attempt++) {
         try {
           const snapshot = JSON.parse(bridge.snapshot());
-          if (snapshot.ok && snapshot.data && Array.isArray(snapshot.data.items)) {
+          const length = snapshot.ok && snapshot.data && snapshot.data.items && snapshot.data.items.length;
+          let nativeCount = null;
+          const rootText = (document.querySelector('#StoreTemplate') || document).innerText || '';
+          for (const line of rootText.split('\n')) {
+            const matched = line.trim().match(/^([\d.,\s\u00a0]+?)\s*(?:个项目|个項目|items?|件)$/i);
+            if (matched) {
+              const parsed = Number(matched[1].replace(/\D/g, ''));
+              if (Number.isInteger(parsed)) {
+                nativeCount = parsed;
+                break;
+              }
+            }
+          }
+          // 水合早期可能只有全量缓存；必须等页面主世界快照与原生“个项目”计数一致。
+          if (length && (nativeCount === null ? document.readyState === 'complete' && attempt >= 6 : length === nativeCount)) {
             initialData = snapshot.data;
             break;
           }
