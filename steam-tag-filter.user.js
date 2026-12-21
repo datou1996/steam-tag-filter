@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.17
+// @version      1.3.0-beta.18
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -1359,7 +1359,7 @@
       return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
     };
     window[key] = {
-      version: 17,
+      version: 18,
       snapshot() {
         try {
           const client = findClient();
@@ -1549,6 +1549,21 @@
         } finally {
           wishlistLastOwnWriteAt = Date.now();
           wishlistApplyingOwnWrite = false;
+        }
+        // React 正在切换原生观察者时可能错过首次写入；在新视图挂载完成后补写同一份原生基准。
+        for (const delay of [150, 400]) {
+          setTimeout(() => {
+            if (destroyed || selected.size > 0 || wishlistActiveNativeHash !== snapshotHash) return;
+            try {
+              wishlistApplyingOwnWrite = true;
+              if (!writeWishlistView(nextData)) queryClient.setQueryData(query.queryKey, nextData);
+            } catch (_) {
+              // 下次用户操作仍会再次还原。
+            } finally {
+              wishlistLastOwnWriteAt = Date.now();
+              wishlistApplyingOwnWrite = false;
+            }
+          }, delay);
         }
       }
       wishlistQueryRef = query;
