@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.10
+// @version      1.3.0-beta.11
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -1317,7 +1317,7 @@
       }
       return null;
     };
-    const findQuery = (client, preferredHash) => {
+    const findQuery = (client, preferredHash, requireRendered = false) => {
       const matches = client
         .getQueryCache()
         .getAll()
@@ -1329,6 +1329,26 @@
             query.state.data &&
             Array.isArray(query.state.data.items)
         );
+      // 沙箱里的 React 引用与页面主世界可能不同；以页面当前真正渲染的第一张卡片为准。
+      let firstRendered = 0;
+      for (const anchor of document.querySelectorAll('#StoreTemplate a[href*="/app/"]')) {
+        const rect = anchor.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const rendered = anchor.href.match(/\/app\/(\d+)/);
+        if (rendered) {
+          firstRendered = Number(rendered[1]);
+          break;
+        }
+      }
+      if (firstRendered) {
+        const renderedQuery = matches.find((query) =>
+          query.state.data.items.slice(0, 3).some((item) => item && Number(item.appid) === firstRendered)
+        );
+        if (renderedQuery) return renderedQuery;
+        if (requireRendered) return null;
+      } else if (requireRendered) {
+        return null;
+      }
       if (preferredHash) {
         const exact = matches.find((query) => query.queryHash === preferredHash);
         if (exact) return exact;
@@ -1336,7 +1356,17 @@
       return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
     };
     window[key] = {
-      version: 10,
+      version: 11,
+      snapshot() {
+        try {
+          const client = findClient();
+          const query = client && findQuery(client, '', true);
+          if (!query) return JSON.stringify({ ok: false });
+          return JSON.stringify({ ok: true, data: query.state.data });
+        } catch (error) {
+          return JSON.stringify({ ok: false, error: String((error && error.message) || error) });
+        }
+      },
       write(json, preferredHash) {
         try {
           const client = findClient();
@@ -1959,16 +1989,31 @@
   async function startWishlist() {
     // 等 React 完成愿望单水合与原生筛选视图挂载，再按实际渲染的卡片识别活跃缓存。
     await new Promise((resolve) => setTimeout(resolve, 500));
+    const bridge = installWishlistPageBridge();
     const found = await waitForWishlistQuery();
     if (destroyed) return;
     if (!found) {
       console.warn('[Steam 标签筛选] 未能定位 Steam 愿望单，页面可能未公开或页面结构已变化。');
       return;
     }
-    installWishlistPageBridge();
     queryClient = found.client;
     wishlistQueryRef = found.query;
-    wishlistOriginalData = found.query.state.data;
+    let initialData = found.query.state.data;
+    if (bridge && typeof bridge.snapshot === 'function') {
+      for (let attempt = 0; attempt < 24 && !destroyed; attempt++) {
+        try {
+          const snapshot = JSON.parse(bridge.snapshot());
+          if (snapshot.ok && snapshot.data && Array.isArray(snapshot.data.items)) {
+            initialData = snapshot.data;
+            break;
+          }
+        } catch (_) {
+          // 等页面完成原生列表渲染后重试。
+        }
+        await sleep(150);
+      }
+    }
+    wishlistOriginalData = initialData;
     wishlistOriginalItems = wishlistOriginalData.items;
     visibleTotal = wishlistOriginalItems.length;
     createUI();
