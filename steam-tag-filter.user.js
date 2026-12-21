@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 游戏库标签筛选
 // @namespace    local.steam-tag-filter
-// @version      1.3.0-beta.12
+// @version      1.3.0-beta.13
 // @description  在 Steam 游戏列表与愿望单页面按社区标签筛选，支持多页签、多标签「同时包含 / 任一匹配」、标签搜索和本地缓存。
 // @icon         https://steamcommunity.com/favicon.ico
 // @author       Jerre Jiang
@@ -113,6 +113,7 @@
   let apiRateLimitUntil = 0;
   let apiRateLimitLevel = 0;
   let wishlistApplyingOwnWrite = false;
+  let wishlistLastOwnWriteAt = 0;
   const wishlistSelfApplied = new WeakSet();
 
   let cache = loadCache();
@@ -1356,7 +1357,7 @@
       return matches.find((query) => query.observers && query.observers.length > 0) || matches[0] || null;
     };
     window[key] = {
-      version: 12,
+      version: 13,
       snapshot() {
         try {
           const client = findClient();
@@ -1436,6 +1437,7 @@
       try {
         if (!writeWishlistView(nextData)) queryClient.setQueryData(liveQuery.queryKey, nextData);
       } finally {
+        wishlistLastOwnWriteAt = Date.now();
         wishlistApplyingOwnWrite = false;
       }
       filterApplied = active;
@@ -1464,6 +1466,7 @@
       if (destroyed || !event || !event.query) return;
       // setQueryData 的通知是同步的；自己写入期间触发的缓存事件不能当成 Steam 的新列表。
       if (wishlistApplyingOwnWrite) return;
+      if (Date.now() - wishlistLastOwnWriteAt < 250) return;
       const query = event.query;
       const key = query.queryKey;
       if (!Array.isArray(key) || key[0] !== 'WishlistSortedFiltered') return;
@@ -1478,10 +1481,22 @@
       // 忽略本脚本写入的数据；只接收 Steam 自己重新获取的完整或原生筛选后的列表。
       if (wishlistSelfApplied.has(incoming)) return;
       if (query === wishlistQueryRef && incoming === wishlistOriginalData) return;
+      // 沙箱缓存的引用可能晚于页面主世界更新；以此时真正渲染的视图为准，而不是事件来自哪一份旧缓存。
+      let nextData = incoming;
+      const liveBridge = pageWindow[WISHLIST_BRIDGE_KEY];
+      if (liveBridge && typeof liveBridge.snapshot === 'function') {
+        try {
+          const snapshot = JSON.parse(liveBridge.snapshot());
+          if (snapshot.ok && snapshot.data && Array.isArray(snapshot.data.items)) nextData = snapshot.data;
+        } catch (_) {
+          // 快照暂不可用时退回事件携带的数据。
+        }
+      }
+      if (filterApplied && selected.size > 0 && nextData.items.length === lastMatched) return;
       wishlistQueryRef = query;
-      wishlistOriginalData = incoming;
-      wishlistOriginalItems = incoming.items;
-      visibleTotal = incoming.items.length;
+      wishlistOriginalData = nextData;
+      wishlistOriginalItems = nextData.items;
+      visibleTotal = nextData.items.length;
       scheduleWishlistRefresh();
     });
   }
