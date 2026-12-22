@@ -21,9 +21,12 @@
 </p>
 
 <p align="center">
+  <a href="#other-installation-methods"><sub>查看其他安装方式（ScriptCat / Greasy Fork / GitHub 镜像）↓</sub></a>
+</p>
+
+<p align="center">
   <sub>先安装 Tampermonkey 或兼容的 Violentmonkey，再点击上方按钮一键安装。</sub><br>
   <sub>正式版 <code>v1.3.0</code> · 从 <code>main</code> 分支更新 · 仅修改当前页面视图，不修改 Steam 账号数据</sub><br>
-  <sub>其他安装渠道：<a href="https://scriptcat.org/zh-CN/script-show-page/9793">ScriptCat</a> · <a href="https://greasyfork.org/zh-CN/scripts/612294-steam-%E6%B8%B8%E6%88%8F%E5%BA%93%E6%A0%87%E7%AD%BE%E7%AD%9B%E9%80%89">Greasy Fork</a> · <a href="#安装与更新">GitHub 镜像</a></sub><br>
   <sub><a href="https://github.com/datou1996/steam-tag-filter">GitHub 仓库</a> · <a href="https://github.com/datou1996/steam-tag-filter/issues">问题反馈</a></sub>
 </p>
 
@@ -121,6 +124,8 @@
 2. 从下表选择一个安装渠道并打开安装地址。网络可直连 GitHub 时优先使用 GitHub 官方正式版；访问脚本平台或镜像时请核对页面上的脚本名称与版本。
 3. 在用户脚本管理器的安装确认页核对名称、版本和命名空间（`local.steam-tag-filter`）后点击「安装」。已有旧版时通常显示为更新。
 4. 刷新已打开的受支持页面。游戏库会在页签栏下方显示默认收起的筛选面板；愿望单会在标题及导出按钮下方显示默认收起的面板。
+
+<a id="other-installation-methods"></a>
 
 #### 官方与脚本平台
 
