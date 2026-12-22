@@ -23,6 +23,7 @@
 <p align="center">
   <sub>先安装 Tampermonkey 或兼容的 Violentmonkey，再点击上方按钮一键安装。</sub><br>
   <sub>正式版 <code>v1.3.0</code> · 从 <code>main</code> 分支更新 · 仅修改当前页面视图，不修改 Steam 账号数据</sub><br>
+  <sub>其他安装渠道：<a href="https://scriptcat.org/zh-CN/script-show-page/9793">ScriptCat</a> · <a href="https://greasyfork.org/zh-CN/scripts/612294-steam-%E6%B8%B8%E6%88%8F%E5%BA%93%E6%A0%87%E7%AD%BE%E7%AD%9B%E9%80%89">Greasy Fork</a> · <a href="#安装与更新">GitHub 镜像</a></sub><br>
   <sub><a href="https://github.com/datou1996/steam-tag-filter">GitHub 仓库</a> · <a href="https://github.com/datou1996/steam-tag-filter/issues">问题反馈</a></sub>
 </p>
 
@@ -117,9 +118,39 @@
 ### 方式一：一键安装（推荐）
 
 1. 先在浏览器中安装并启用 Tampermonkey 或兼容的用户脚本管理器。
-2. 点击本页顶部安装按钮，或打开正式版地址：[steam-tag-filter.user.js（main）](https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js)。
-3. 在用户脚本管理器的安装确认页核对名称和版本后点击「安装」。已有旧版时通常显示为更新。
+2. 从下表选择一个安装渠道并打开安装地址。网络可直连 GitHub 时优先使用 GitHub 官方正式版；访问脚本平台或镜像时请核对页面上的脚本名称与版本。
+3. 在用户脚本管理器的安装确认页核对名称、版本和命名空间（`local.steam-tag-filter`）后点击「安装」。已有旧版时通常显示为更新。
 4. 刷新已打开的受支持页面。游戏库会在页签栏下方显示默认收起的筛选面板；愿望单会在标题及导出按钮下方显示默认收起的面板。
+
+#### 官方与脚本平台
+
+| 安装渠道 | 脚本页面 | 直接安装地址 | 说明 |
+|---|---|---|---|
+| **GitHub 正式版（推荐）** | [GitHub 仓库](https://github.com/datou1996/steam-tag-filter) | [安装 main 分支正式版](https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js) | 仓库直接发布，脚本内的 `@downloadURL`／`@updateURL` 指向此地址 |
+| **ScriptCat** | [ScriptCat 脚本主页](https://scriptcat.org/zh-CN/script-show-page/9793) | [从 ScriptCat 安装](https://scriptcat.org/scripts/code/9793/Steam%20%E6%B8%B8%E6%88%8F%E5%BA%93%E6%A0%87%E7%AD%BE%E7%AD%9B%E9%80%89.user.js) | 已收录正式版，可在 ScriptCat 页面查看介绍、版本及评论 |
+| **Greasy Fork** | [Greasy Fork 脚本主页](https://greasyfork.org/zh-CN/scripts/612294-steam-%E6%B8%B8%E6%88%8F%E5%BA%93%E6%A0%87%E7%AD%BE%E7%AD%9B%E9%80%89) | [从 Greasy Fork 安装](https://update.greasyfork.org/scripts/612294/Steam%20%E6%B8%B8%E6%88%8F%E5%BA%93%E6%A0%87%E7%AD%BE%E7%AD%9B%E9%80%89.user.js) | 已收录正式版；平台会提供自己的更新地址并管理同步 |
+
+ScriptCat 和 Greasy Fork 的页面版本、审核与同步时间由对应平台管理，可能比 GitHub 稍晚。从这些平台安装时，后续更新通常由平台的脚本管理器渠道或平台写入的更新地址处理；具体行为以安装后脚本管理器中显示的版本和更新来源为准。
+
+#### GitHub 镜像与加速安装地址
+
+直接访问 `raw.githubusercontent.com` 较慢时，可以使用以下镜像安装同一份正式版脚本。这些地址均已核对可返回版本 `1.3.0`，内容与 GitHub 官方脚本一致：
+
+| 镜像服务／线路 | 安装地址 | 适用场景 |
+|---|---|---|
+| **jsDelivr（CDN）** | [cdn.jsdelivr.net 安装](https://cdn.jsdelivr.net/gh/datou1996/steam-tag-filter@main/steam-tag-filter.user.js) | 全球 CDN，建议作为首选镜像 |
+| jsDelivr（Fastly） | [fastly.jsdelivr.net 安装](https://fastly.jsdelivr.net/gh/datou1996/steam-tag-filter@main/steam-tag-filter.user.js) | jsDelivr 备用线路 |
+| jsDelivr（Gcore） | [gcore.jsdelivr.net 安装](https://gcore.jsdelivr.net/gh/datou1996/steam-tag-filter@main/steam-tag-filter.user.js) | jsDelivr 备用线路 |
+| ghproxy.net | [ghproxy.net 安装](https://ghproxy.net/https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js) | GitHub raw 社区加速代理 |
+| gh-proxy.com | [gh-proxy.com 安装](https://gh-proxy.com/https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js) | GitHub raw 社区加速代理 |
+| gh-proxy.org | [gh-proxy.org 安装](https://gh-proxy.org/https://raw.githubusercontent.com/datou1996/steam-tag-filter/main/steam-tag-filter.user.js) | GitHub raw 社区加速代理 |
+
+镜像使用说明：
+
+- jsDelivr 是 CDN 服务，`ghproxy.net`、`gh-proxy.com`、`gh-proxy.org` 是第三方 GitHub 加速服务；它们不由本仓库维护，可能限速、维护、调整地址或受所在网络影响。某条线路不可用时换用其他线路或上方官方／脚本平台入口即可。
+- 镜像和 CDN 可能缓存旧版本。安装确认页应显示脚本名「Steam 游戏库标签筛选」、版本 `1.3.0`、命名空间 `local.steam-tag-filter`；若显示旧版本，可刷新安装页或改用 GitHub 官方地址。
+- 这些镜像返回的文件与 GitHub `main` 分支字节一致，脚本内的 `@updateURL` 仍然指向 `raw.githubusercontent.com`。镜像便于首次安装或手动覆盖更新，但若本机无法直连 GitHub，之后 Tampermonkey 自动检查 GitHub 更新也可能受阻；届时从镜像重新打开安装地址覆盖安装即可，不需要先卸载旧版。
+- 不建议使用来源不明、要求输入 Steam 账号密码或要求关闭脚本管理器安全检查的第三方下载站。安装前可在脚本管理器确认安装内容；公开的用户脚本源码也可在本仓库直接审阅。
 
 脚本头部声明：
 
@@ -135,7 +166,7 @@
 
 ### 自动更新
 
-通过正式版地址安装后，脚本管理器会根据 `@updateURL` 检查 `main` 分支。具体检查频率、是否自动安装更新由 Tampermonkey／Violentmonkey 的更新设置决定；未自动更新时，重新打开正式版安装地址或手动替换脚本即可。原始 GitHub raw 地址可能有短暂缓存，刚发布版本后若仍看到旧版本号，稍等片刻再刷新安装页。
+通过 GitHub 官方地址或上方字节一致的镜像安装后，脚本管理器会根据脚本内的 `@updateURL` 检查 `main` 分支。具体检查频率、是否自动安装更新由 Tampermonkey／Violentmonkey 的更新设置决定；未自动更新时，重新打开正式版安装地址或手动替换脚本即可。原始 GitHub raw 地址可能有短暂缓存，刚发布版本后若仍看到旧版本号，稍等片刻再刷新安装页。从 ScriptCat／Greasy Fork 安装的副本则由对应平台同步和更新，平台可能稍晚于 `main`。
 
 ## 使用方法
 
