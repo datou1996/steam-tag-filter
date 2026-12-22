@@ -139,7 +139,7 @@ ScriptCat 和 Greasy Fork 的页面版本、审核与同步时间由对应平台
 
 #### GitHub 镜像与加速安装地址
 
-直接访问 `raw.githubusercontent.com` 较慢时，可以使用以下镜像安装同一份正式版脚本。这些地址均已核对可返回版本 `1.3.0`，内容与 GitHub 官方脚本一致：
+直接访问 `raw.githubusercontent.com` 较慢时，可以使用以下镜像安装同一份正式版脚本。这些入口与 GitHub 官方脚本内容一致：
 
 | 镜像服务／线路 | 安装地址 | 适用场景 |
 |---|---|---|
