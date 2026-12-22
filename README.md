@@ -153,13 +153,13 @@ ScriptCat 和 Greasy Fork 的页面版本、审核与同步时间由对应平台
 镜像使用说明：
 
 - jsDelivr 是 CDN 服务，`ghproxy.net`、`gh-proxy.com`、`gh-proxy.org` 是第三方 GitHub 加速服务；它们不由本仓库维护，可能限速、维护、调整地址或受所在网络影响。某条线路不可用时换用其他线路或上方官方／脚本平台入口即可。
-- 镜像和 CDN 可能缓存旧版本。安装确认页应显示脚本名「Steam 游戏库标签筛选」、版本 `1.3.0`、命名空间 `local.steam-tag-filter`；若显示旧版本，可刷新安装页或改用 GitHub 官方地址。
+- 镜像和 CDN 可能缓存旧版本。安装确认页应显示脚本名「Steam 游戏库标签筛选」、版本、命名空间 `local.steam-tag-filter`；若显示旧版本，可刷新安装页或改用 GitHub 官方地址。
 - 这些镜像返回的文件与 GitHub `main` 分支字节一致，脚本内的 `@updateURL` 仍然指向 `raw.githubusercontent.com`。镜像便于首次安装或手动覆盖更新，但若本机无法直连 GitHub，之后 Tampermonkey 自动检查 GitHub 更新也可能受阻；届时从镜像重新打开安装地址覆盖安装即可，不需要先卸载旧版。
 - 不建议使用来源不明、要求输入 Steam 账号密码或要求关闭脚本管理器安全检查的第三方下载站。安装前可在脚本管理器确认安装内容；公开的用户脚本源码也可在本仓库直接审阅。
 
 脚本头部声明：
 
-- `@version`：当前正式版 `1.3.0`。
+- `@version`：当前正式版。
 - `@downloadURL` 与 `@updateURL`：都指向 `main` 分支的脚本地址。
 - `@grant GM_registerMenuCommand`：注册「清除标签缓存并重新加载」脚本菜单。
 - `@grant unsafeWindow`：读取和更新页面自身的 Steam 列表数据。
